@@ -306,3 +306,74 @@ export async function deleteSavedBackup(filename: string): Promise<void> {
   if (!isTauri()) throw new Error("In-app backups require the desktop app");
   await remove(`${BACKUPS_DIR}/${filename}`, { baseDir: BaseDirectory.AppData });
 }
+
+// ---------------------------------------------------------------------------
+// Off-computer backup tracking + reminder
+//
+// In-app backups live in $APPDATA/backups/ — the same folder as the live data,
+// so they don't survive losing that folder. We track when the user last saved a
+// backup to a location THEY chose (save dialog) and nudge them when it's stale.
+// Kept in its own localStorage key, not Preferences: it describes this machine,
+// and Preferences are overwritten wholesale by a backup restore.
+// ---------------------------------------------------------------------------
+
+const REMINDER_KEY = "sovereign-tax-backup-reminder";
+export const BACKUP_REMINDER_DAYS = 30;
+export const BACKUP_SNOOZE_DAYS = 7;
+
+export interface BackupReminderState {
+  lastExternalBackupAt?: string; // ISO — last backup saved via the save dialog
+  snoozedUntil?: string; // ISO — reminder hidden until this time
+}
+
+export function loadBackupReminderState(): BackupReminderState {
+  try {
+    const raw = localStorage.getItem(REMINDER_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveBackupReminderState(state: BackupReminderState): void {
+  try {
+    localStorage.setItem(REMINDER_KEY, JSON.stringify(state));
+  } catch {
+    // Non-critical
+  }
+}
+
+/** Record that a backup was just saved to a user-chosen location. Clears any snooze. */
+export function recordExternalBackup(now: Date = new Date()): BackupReminderState {
+  const next: BackupReminderState = { lastExternalBackupAt: now.toISOString() };
+  saveBackupReminderState(next);
+  return next;
+}
+
+/** Hide the reminder for `days` days. */
+export function snoozeBackupReminder(days: number = BACKUP_SNOOZE_DAYS, now: Date = new Date()): BackupReminderState {
+  const next: BackupReminderState = {
+    ...loadBackupReminderState(),
+    snoozedUntil: new Date(now.getTime() + days * 86_400_000).toISOString(),
+  };
+  saveBackupReminderState(next);
+  return next;
+}
+
+/** Pure decision: show the reminder when there is data to lose and no off-computer
+ *  backup in the last `thresholdDays` days, unless snoozed. Invalid dates count as "never". */
+export function shouldShowBackupReminder(
+  state: BackupReminderState,
+  hasData: boolean,
+  now: Date = new Date(),
+  thresholdDays: number = BACKUP_REMINDER_DAYS
+): boolean {
+  if (!hasData) return false;
+  const snooze = state.snoozedUntil ? Date.parse(state.snoozedUntil) : NaN;
+  if (!isNaN(snooze) && snooze > now.getTime()) return false;
+  const last = state.lastExternalBackupAt ? Date.parse(state.lastExternalBackupAt) : NaN;
+  if (isNaN(last)) return true;
+  return now.getTime() - last > thresholdDays * 86_400_000;
+}

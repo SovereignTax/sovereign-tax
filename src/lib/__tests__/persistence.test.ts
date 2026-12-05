@@ -890,3 +890,171 @@ describe("Atomic backup restore", () => {
     expect(persistence.loadRestoreCommit()).toBeNull();
   });
 });
+
+// ═══════════════════════════════════════════════════════
+// Key store safety — WebView storage wipe must never orphan encrypted data
+// ═══════════════════════════════════════════════════════
+
+describe("Key store safety (credentials mirror + missing-salt guard)", () => {
+  // Virtual $APPDATA filesystem backed by the fs mocks
+  let fsStore: Record<string, string>;
+
+  beforeEach(() => {
+    fsStore = {};
+    enableTauri();
+    mockExists.mockImplementation(async (p: string) =>
+      p in fsStore || Object.keys(fsStore).some((k) => k.startsWith(p + "/")));
+    mockReadTextFile.mockImplementation(async (p: string) => {
+      if (!(p in fsStore)) throw new Error("ENOENT " + p);
+      return fsStore[p];
+    });
+    mockWriteTextFile.mockImplementation(async (p: string, d: string) => { fsStore[p] = d; });
+    mockRename.mockImplementation(async (from: string, to: string) => {
+      for (const k of Object.keys(fsStore)) {
+        if (k === from || k.startsWith(from + "/")) {
+          fsStore[to + k.slice(from.length)] = fsStore[k];
+          delete fsStore[k];
+        }
+      }
+    });
+    mockMkdir.mockResolvedValue(undefined);
+  });
+
+  afterEach(() => disableTauri());
+
+  /** Simulate an existing user: credentials in localStorage + encrypted .dat on disk */
+  async function existingUser() {
+    persistence.savePINHash("pin-hash-A");
+    persistence.savePINSalt("pin-salt-A");
+    persistence.saveEncryptionSalt(testSalt);
+    persistence.setEncryptionKey(testKey);
+    await persistence.saveTransactionsAsync([{ id: "johns-data" }] as any);
+    persistence.setEncryptionKey(null);
+  }
+
+  /** Simulate macOS / a cleanup tool clearing ~/Library/WebKit/<app> */
+  function wipeWebViewStorage() {
+    clearLsStore();
+  }
+
+  it("saveCredentialsFile mirrors the localStorage triplet to data/credentials.json", async () => {
+    await existingUser();
+    await persistence.saveCredentialsFile();
+    const saved = JSON.parse(fsStore["data/credentials.json"]);
+    expect(saved).toMatchObject({ version: 1, pinHash: "pin-hash-A", pinSalt: "pin-salt-A", encSalt: testSalt });
+    expect(typeof saved.savedAt).toBe("string");
+  });
+
+  it("saveCredentialsFile skips an incomplete triplet and is a no-op in browser mode", async () => {
+    persistence.savePINHash("only-hash");
+    await persistence.saveCredentialsFile();
+    expect(fsStore["data/credentials.json"]).toBeUndefined();
+
+    disableTauri();
+    await persistence.saveCredentialsFile({ pinHash: "h", pinSalt: "s", encSalt: "e" });
+    expect(mockWriteTextFile).not.toHaveBeenCalled();
+  });
+
+  it("prepareCredentials returns ok when credentials are present", async () => {
+    await existingUser();
+    expect(await persistence.prepareCredentials()).toBe("ok");
+  });
+
+  it("prepareCredentials returns ok on a fresh install with no data", async () => {
+    expect(await persistence.prepareCredentials()).toBe("ok");
+    expect(persistence.hasPIN()).toBe(false);
+  });
+
+  it("full wipe: restores all credentials from disk and the original key decrypts the data", async () => {
+    await existingUser();
+    await persistence.saveCredentialsFile();
+    wipeWebViewStorage();
+    expect(persistence.hasPIN()).toBe(false);
+
+    expect(await persistence.prepareCredentials()).toBe("restored");
+    expect(persistence.loadPINHash()).toBe("pin-hash-A");
+    expect(persistence.loadPINSalt()).toBe("pin-salt-A");
+    expect(persistence.loadEncryptionSalt()).toBe(testSalt);
+
+    const key = await deriveEncryptionKey("1234", persistence.loadEncryptionSalt()!);
+    persistence.setEncryptionKey(key);
+    expect(await persistence.loadTransactionsAsync()).toEqual([{ id: "johns-data" }]);
+  });
+
+  it("partial wipe: fills only the missing encryption salt when the PIN hash matches", async () => {
+    await existingUser();
+    await persistence.saveCredentialsFile();
+    delete lsStore["sovereign-tax-encryption-salt"];
+
+    expect(await persistence.prepareCredentials()).toBe("restored");
+    expect(persistence.loadEncryptionSalt()).toBe(testSalt);
+    expect(persistence.loadPINHash()).toBe("pin-hash-A");
+  });
+
+  it("does not mix credential sets when the local PIN hash differs from the mirror", async () => {
+    await existingUser();
+    await persistence.saveCredentialsFile();
+    delete lsStore["sovereign-tax-encryption-salt"];
+    persistence.savePINHash("some-other-hash");
+
+    expect(await persistence.prepareCredentials()).toBe("missing");
+    expect(persistence.loadEncryptionSalt()).toBeNull();
+  });
+
+  it("returns missing (blocks first-time setup) when data exists but no mirror was ever written", async () => {
+    await existingUser();
+    wipeWebViewStorage();
+    expect(await persistence.prepareCredentials()).toBe("missing");
+  });
+
+  it("ignores a corrupt credentials file", async () => {
+    await existingUser();
+    wipeWebViewStorage();
+    fsStore["data/credentials.json"] = "{not json";
+    expect(await persistence.prepareCredentials()).toBe("missing");
+  });
+
+  it("hasEncryptedData detects ciphertext on disk and in localStorage, not plaintext", async () => {
+    expect(await persistence.hasEncryptedData()).toBe(false);
+    fsStore["data/transactions.dat"] = "[]";
+    expect(await persistence.hasEncryptedData()).toBe(false);
+
+    await existingUser();
+    expect(await persistence.hasEncryptedData()).toBe(true);
+
+    disableTauri();
+    clearLsStore();
+    expect(await persistence.hasEncryptedData()).toBe(false);
+    persistence.setEncryptionKey(testKey);
+    await persistence.saveTransactionsAsync([{ id: "x" }] as any);
+    persistence.setEncryptionKey(null);
+    expect(await persistence.hasEncryptedData()).toBe(true);
+  });
+
+  it("setAsideUnreadableData renames the data folder (never deletes) and clears partial credentials", async () => {
+    await existingUser();
+    delete lsStore["sovereign-tax-encryption-salt"];
+    const original = fsStore["data/transactions.dat"];
+
+    const movedTo = await persistence.setAsideUnreadableData();
+    expect(movedTo).toMatch(/^data-unreadable-/);
+    expect(fsStore[`${movedTo}/transactions.dat`]).toBe(original);
+    expect(fsStore["data/transactions.dat"]).toBeUndefined();
+    expect(mockRemove).not.toHaveBeenCalled();
+    expect(persistence.hasPIN()).toBe(false);
+    expect(persistence.loadPINSalt()).toBeNull();
+
+    // After setting aside, a fresh setup is allowed
+    expect(await persistence.prepareCredentials()).toBe("ok");
+  });
+
+  it("finishPinChangeRecovery mirrors the committed (new) credentials to disk", async () => {
+    await existingUser();
+    await persistence.saveCredentialsFile();
+    persistence.savePinChangeCommit({ encSalt: "new-enc", pinHash: "new-hash", pinSalt: "new-pin-salt" });
+
+    await persistence.finishPinChangeRecovery();
+    const saved = JSON.parse(fsStore["data/credentials.json"]);
+    expect(saved).toMatchObject({ encSalt: "new-enc", pinHash: "new-hash", pinSalt: "new-pin-salt" });
+  });
+});

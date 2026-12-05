@@ -77,6 +77,7 @@ Self-sovereign Bitcoin-only tax software. Desktop app (Tauri v2 + React 19 + Typ
 - `vite.config.ts` injects `__APP_VERSION__` from `package.json`. Never hardcode version strings in components.
 
 ## Key Data Flow
+0. **Startup credential check** (`prepareCredentials()`): PIN hash + salts live in WebView localStorage; after each successful unlock they're mirrored to `$APPDATA/data/credentials.json`. If localStorage was wiped, they're restored from the mirror. If encrypted data exists with no key material, `KeyStoreMissing` is shown instead of PIN setup. **Never generate a new encryption salt while ciphertext exists** — `unlockWithPIN` throws `MissingKeyStoreError`.
 1. **First launch:** TOS → PIN setup → derive key via PBKDF2 → store encrypted salt
 2. **Returning:** PIN entry → derive key → decrypt localStorage → unlock
 3. **Storage:** localStorage, encrypted/plaintext split. Sensitive keys (transactions, sales, mappings, import history, audit log) are AES-256-GCM encrypted; preferences and price cache are plaintext. All saves are async and must be awaited.

@@ -5,7 +5,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { HelpPanel } from "./HelpPanel";
 import { WalletReportingEditor } from "./WalletReportingEditor";
-import { isEncryptedBackup, listSavedBackups, readSavedBackup, deleteSavedBackup, downloadBackup, SavedBackupInfo } from "../lib/backup";
+import { isEncryptedBackup, listSavedBackups, readSavedBackup, deleteSavedBackup, downloadBackup, SavedBackupInfo, loadBackupReminderState, recordExternalBackup, BackupReminderState } from "../lib/backup";
 import { sanitizeCarryforward, safeDownloadUrl } from "../lib/utils";
 
 const APP_VERSION = __APP_VERSION__;
@@ -71,6 +71,44 @@ export function SettingsView() {
       listSavedBackups().then(setSavedBackups).catch(() => setSavedBackups([]));
     }
   }, [showSavedBackups]);
+
+  // Last off-computer backup (save-dialog), shown in the Backup section
+  const [reminderState, setReminderState] = useState<BackupReminderState>(() => loadBackupReminderState());
+
+  /** Create an encrypted backup: always keep an in-app copy, then immediately ask
+   *  where to save a second copy. The in-app copy lives in the same folder as the
+   *  live data, so on its own it does not survive losing that folder. */
+  const runCreateBackup = async () => {
+    setShowBackupPasswordModal(false);
+    setBackupStatus("Encrypting and saving backup...");
+    try {
+      const filename = await state.createBackup(backupPassword);
+      setShowSavedBackups(true);
+      listSavedBackups().then(setSavedBackups).catch(() => {});
+      setBackupPassword("");
+      setBackupPasswordConfirm("");
+
+      setBackupStatus("Choose where to save a copy (an external drive, NAS or cloud folder is best)...");
+      let savedExternally = false;
+      try {
+        const content = await readSavedBackup(filename);
+        savedExternally = await downloadBackup(JSON.parse(content));
+      } catch (err: any) {
+        setBackupStatus(`Backup saved inside the app, but saving the copy failed: ${err.message}. Use Export below to try again.`);
+        return;
+      }
+      if (savedExternally) {
+        setReminderState(recordExternalBackup());
+        setBackupStatus("Backup saved to your chosen location and inside the app.");
+        setTimeout(() => setBackupStatus(null), 4000);
+      } else {
+        // Persistent (no auto-clear) — the user needs to see this
+        setBackupStatus("Saved inside the app only. That copy is lost if the app's folder is lost. Use Export below to save it to another drive.");
+      }
+    } catch (err: any) {
+      setBackupStatus(`Error: ${err.message}`);
+    }
+  };
 
   if (showChangePIN) {
     return <SetupPIN isInitialSetup={false} onDone={() => setShowChangePIN(false)} />;
@@ -379,19 +417,7 @@ export function SettingsView() {
                 onChange={(e) => { setBackupPasswordConfirm(e.target.value); setBackupPasswordError(null); }}
                 onKeyDown={async (e) => {
                   if (e.key === "Enter" && backupPassword && backupPassword.length >= 4 && backupPassword === backupPasswordConfirm) {
-                    try {
-                      setShowBackupPasswordModal(false);
-                      setBackupStatus("Encrypting and saving backup...");
-                      await state.createBackup(backupPassword);
-                      setBackupStatus("Backup saved!");
-                      setShowSavedBackups(true);
-                      listSavedBackups().then(setSavedBackups).catch(() => {});
-                      setBackupPassword("");
-                      setBackupPasswordConfirm("");
-                      setTimeout(() => setBackupStatus(null), 3000);
-                    } catch (err: any) {
-                      setBackupStatus(`Error: ${err.message}`);
-                    }
+                    await runCreateBackup();
                   }
                 }}
               />
@@ -410,19 +436,7 @@ export function SettingsView() {
                     setBackupPasswordError("Password must be at least 4 characters");
                     return;
                   }
-                  try {
-                    setShowBackupPasswordModal(false);
-                    setBackupStatus("Encrypting and saving backup...");
-                    await state.createBackup(backupPassword);
-                    setBackupStatus("Backup saved!");
-                    setShowSavedBackups(true);
-                    listSavedBackups().then(setSavedBackups).catch(() => {});
-                    setBackupPassword("");
-                    setBackupPasswordConfirm("");
-                    setTimeout(() => setBackupStatus(null), 3000);
-                  } catch (err: any) {
-                    setBackupStatus(`Error: ${err.message}`);
-                  }
+                  await runCreateBackup();
                 }}
               >
                 Create Encrypted Backup
@@ -547,6 +561,14 @@ export function SettingsView() {
         {restoreStatus && <p className="text-sm text-gray-500 mt-2">{restoreStatus}</p>}
         <p className="text-xs text-gray-400 mt-2">
           Backups are encrypted with AES-256-GCM using a password you choose. Files use the .sovereigntax extension.
+          Each backup is kept inside the app and you're asked where to save a second copy. Save it somewhere off this
+          computer's app folder (external drive, NAS or cloud folder) so it survives a lost or reset computer.
+        </p>
+        <p className={`text-xs mt-1 ${reminderState.lastExternalBackupAt ? "text-gray-400" : "text-orange-500"}`}>
+          Last backup saved outside the app:{" "}
+          {reminderState.lastExternalBackupAt && !isNaN(Date.parse(reminderState.lastExternalBackupAt))
+            ? new Date(reminderState.lastExternalBackupAt).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })
+            : "never"}
         </p>
 
         {/* Saved Backups section */}
@@ -562,7 +584,7 @@ export function SettingsView() {
           {showSavedBackups && (
             <div className="mt-3">
               {savedBackups.length === 0 ? (
-                <p className="text-xs text-gray-400">No saved backups yet. Backups are automatically saved here when you create one.</p>
+                <p className="text-xs text-gray-400">No saved backups yet. A copy of each backup you create is kept here, inside the app's folder.</p>
               ) : (
                 <div className="space-y-2">
                   {savedBackups.map((b) => (
@@ -659,7 +681,12 @@ export function SettingsView() {
                             try {
                               const content = await readSavedBackup(b.filename);
                               const parsed = JSON.parse(content);
-                              await downloadBackup(parsed);
+                              if (await downloadBackup(parsed)) {
+                                setReminderState(recordExternalBackup());
+                                setBackupStatus(null); // clear any "saved inside the app only" warning
+                                setRestoreStatus("Backup exported.");
+                                setTimeout(() => setRestoreStatus(null), 3000);
+                              }
                             } catch (err: any) {
                               setRestoreStatus(`Export error: ${err.message}`);
                               setTimeout(() => setRestoreStatus(null), 3000);
