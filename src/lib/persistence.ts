@@ -454,6 +454,163 @@ export function saveEncryptionSalt(salt: string): void {
   localStorage.setItem(KEYS.encryptionSalt, salt);
 }
 
+// ======================================================================
+// Credentials mirror — keeps the key material next to the data it unlocks
+//
+// The PIN hash, PIN salt and encryption salt live in WebView localStorage
+// (~/Library/WebKit/<app>), while the encrypted data lives in $APPDATA/data/.
+// If WebView storage is wiped (cleanup tools, OS website-data resets, partial
+// migrations) the data files survive but can never be decrypted again — the
+// salt is random and cannot be re-derived. Worse, with no PIN hash the app used
+// to treat the user as brand new and silently generate a NEW salt.
+//
+// So: after every successful unlock (proof the credentials are good) and at the
+// PIN-change commit point, the triplet is mirrored to $APPDATA/data/credentials.json.
+// At startup, any credentials missing from localStorage are restored from it.
+// No security change: localStorage is itself plaintext on the same disk, and
+// both already contain the same PBKDF2 hash/salts.
+// ======================================================================
+
+const CREDENTIALS_FILE = "data/credentials.json";
+
+export interface StoredCredentials {
+  version: 1;
+  pinHash: string;
+  pinSalt: string;
+  encSalt: string;
+  savedAt: string;
+}
+
+/** Error thrown when encrypted data exists but the key material needed to unlock
+ *  it is gone. Generating a new salt here would make the data permanently unreadable. */
+export class MissingKeyStoreError extends Error {
+  constructor(message = "Encryption key store is missing — your data files exist but the key needed to unlock them was not found.") {
+    super(message);
+    this.name = "MissingKeyStoreError";
+  }
+}
+
+function isValidCredentials(c: any): c is StoredCredentials {
+  return !!c && typeof c === "object" &&
+    typeof c.pinHash === "string" && c.pinHash.length > 0 &&
+    typeof c.pinSalt === "string" && c.pinSalt.length > 0 &&
+    typeof c.encSalt === "string" && c.encSalt.length > 0;
+}
+
+/** Read the on-disk credentials mirror. Returns null if absent or unparseable. */
+export async function loadCredentialsFile(): Promise<StoredCredentials | null> {
+  if (!isTauri()) return null;
+  try {
+    const raw = await fsRead(CREDENTIALS_FILE);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return isValidCredentials(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Mirror the given credentials (default: the current localStorage triplet) to disk.
+ *  Best-effort: a failure is logged, never thrown — localStorage stays authoritative. */
+export async function saveCredentialsFile(creds?: { pinHash: string; pinSalt: string; encSalt: string }): Promise<void> {
+  if (!isTauri()) return;
+  const c = creds ?? {
+    pinHash: loadPINHash() ?? "",
+    pinSalt: loadPINSalt() ?? "",
+    encSalt: loadEncryptionSalt() ?? "",
+  };
+  if (!isValidCredentials(c)) return;
+  const record: StoredCredentials = {
+    version: 1,
+    pinHash: c.pinHash,
+    pinSalt: c.pinSalt,
+    encSalt: c.encSalt,
+    savedAt: new Date().toISOString(),
+  };
+  try {
+    await fsWrite(CREDENTIALS_FILE, JSON.stringify(record));
+  } catch (e) {
+    console.error("Failed to mirror credentials to disk:", e);
+  }
+}
+
+/** True if any encrypted financial data exists (filesystem or localStorage). */
+export async function hasEncryptedData(): Promise<boolean> {
+  for (const key of ENCRYPTED_KEYS) {
+    if (isTauri() && FS_FILENAMES[key]) {
+      try {
+        const raw = await fsRead(FS_FILENAMES[key]);
+        if (raw !== null && isEncryptedData(raw)) return true;
+      } catch {
+        // Unreadable file — treat as existing data; never assume it's safe to re-key.
+        return true;
+      }
+    }
+    const ls = localStorage.getItem(key);
+    if (ls && isEncryptedData(ls)) return true;
+  }
+  return false;
+}
+
+export type CredentialStatus = "ok" | "restored" | "missing";
+
+/**
+ * Startup check — run BEFORE deciding between first-time setup and the lock screen.
+ *  - "ok":       credentials present (or fresh install with no data)
+ *  - "restored": credentials were missing from localStorage and were restored from disk
+ *  - "missing":  encrypted data exists but its key material is gone — the UI must NOT
+ *                offer first-time PIN setup (that would generate a new salt)
+ */
+export async function prepareCredentials(): Promise<CredentialStatus> {
+  const pinHash = loadPINHash();
+  const pinSalt = loadPINSalt();
+  const encSalt = loadEncryptionSalt();
+  if (pinHash && pinSalt && encSalt) return "ok";
+
+  const file = await loadCredentialsFile();
+  // Only fill gaps from the mirror when it belongs to the same PIN (or no PIN is left
+  // at all). A different local PIN hash means localStorage is newer — don't mix sets.
+  if (file && (!pinHash || pinHash === file.pinHash)) {
+    if (!pinHash) savePINHash(file.pinHash);
+    if (!pinSalt || !pinHash) savePINSalt(file.pinSalt);
+    if (!encSalt || !pinHash) saveEncryptionSalt(file.encSalt);
+    return "restored";
+  }
+
+  if (await hasEncryptedData()) return "missing";
+  return "ok";
+}
+
+/** Move unreadable data aside (never deleted) so the user can start fresh and
+ *  restore from a backup. Saved backups in $APPDATA/backups/ are untouched. */
+export async function setAsideUnreadableData(): Promise<string | null> {
+  let movedTo: string | null = null;
+  if (isTauri()) {
+    const dirExists = await exists("data", { baseDir: BaseDirectory.AppData });
+    if (dirExists) {
+      movedTo = `data-unreadable-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+      await rename("data", movedTo, {
+        oldPathBaseDir: BaseDirectory.AppData,
+        newPathBaseDir: BaseDirectory.AppData,
+      });
+      _dataDirReady = false;
+    }
+  }
+  // Clear partial credentials and any localStorage-held ciphertext so setup starts clean
+  // (ciphertext is preserved under a "-unreadable" key rather than deleted).
+  for (const key of ENCRYPTED_KEYS) {
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      localStorage.setItem(key + "-unreadable", raw);
+      localStorage.removeItem(key);
+    }
+  }
+  localStorage.removeItem(KEYS.pinHash);
+  localStorage.removeItem(KEYS.pinSalt);
+  localStorage.removeItem(KEYS.encryptionSalt);
+  return movedTo;
+}
+
 // Previous encryption salt — legacy crash-safety breadcrumb from the pre-staged
 // changePIN flow. No longer written; kept so stale values can be cleaned up.
 export function loadPrevEncryptionSalt(): string | null {
@@ -605,6 +762,7 @@ export async function finishPinChangeRecovery(): Promise<void> {
     saveEncryptionSalt(commit.encSalt);
     savePINHash(commit.pinHash);
     savePINSalt(commit.pinSalt);
+    await saveCredentialsFile(commit);
     await promoteStagedFiles();
     clearPinChangeCommit();
     return;

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { AppStateProvider, useAppState } from "./lib/app-state";
 import { Sidebar } from "./components/Sidebar";
 import { LockScreen } from "./components/LockScreen";
@@ -19,7 +19,8 @@ import { MultiYearDashboardView } from "./components/MultiYearDashboardView";
 import { LotMaturityView } from "./components/LotMaturityView";
 import { ReconciliationView } from "./components/ReconciliationView";
 import { ReviewView } from "./components/ReviewView";
-import { hasPIN, hasTOSAccepted } from "./lib/persistence";
+import { hasPIN, hasTOSAccepted, prepareCredentials, CredentialStatus } from "./lib/persistence";
+import { KeyStoreMissing } from "./components/KeyStoreMissing";
 
 function SaveErrorBanner() {
   const { saveError, clearSaveError } = useAppState();
@@ -41,8 +42,29 @@ function SaveErrorBanner() {
 function AppContent() {
   const { isUnlocked, selectedNav } = useAppState();
   const [tosAccepted, setTosAccepted] = useState(() => hasTOSAccepted());
+  // Startup credential check — restores key material from the on-disk mirror if
+  // WebView storage was wiped, and blocks first-time setup if encrypted data exists
+  // without its key (setup would mint a new salt and orphan the data forever).
+  const [credStatus, setCredStatus] = useState<CredentialStatus | "checking">("checking");
+  useEffect(() => {
+    let cancelled = false;
+    prepareCredentials()
+      .then((status) => { if (!cancelled) setCredStatus(status); })
+      .catch((e) => {
+        console.error("Credential check failed:", e);
+        // Fail closed: if we can't verify, don't offer first-time setup over possible data.
+        if (!cancelled) setCredStatus("missing");
+      });
+    return () => { cancelled = true; };
+  }, []);
 
   if (!isUnlocked) {
+    if (credStatus === "checking") {
+      return <div className="h-screen bg-gray-50 dark:bg-zinc-900" />;
+    }
+    if (credStatus === "missing") {
+      return <KeyStoreMissing onStartFresh={() => setCredStatus("ok")} />;
+    }
     // First-time user: show TOS before PIN setup
     if (!hasPIN()) {
       if (!tosAccepted) {

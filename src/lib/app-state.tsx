@@ -334,6 +334,12 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     // Get or create encryption salt (separate from PIN hash salt)
     let encSalt = persistence.loadEncryptionSalt();
     if (!encSalt) {
+      // Never mint a new salt over existing ciphertext — that makes the data
+      // permanently unreadable. The startup check should have caught this; this
+      // is the last line of defense.
+      if (await persistence.hasEncryptedData()) {
+        throw new persistence.MissingKeyStoreError();
+      }
       encSalt = generateSalt();
       persistence.saveEncryptionSalt(encSalt);
     }
@@ -359,6 +365,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     setImportHistory(history);
     setAuditLog(audit);
     auditLogRef.current = audit;
+
+    // Data decrypted successfully → these credentials are known-good. Mirror them
+    // next to the data so a WebView storage wipe can't orphan the encrypted files.
+    await persistence.saveCredentialsFile();
+
     setIsUnlocked(true);
 
     // Log unlock (after state is set)
@@ -416,6 +427,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
     // 4. COMMIT: single atomic write — the new PIN is authoritative from here on
     persistence.savePinChangeCommit({ encSalt: newEncSalt, pinHash, pinSalt });
+    // Mirror the committed credentials to disk immediately — the on-disk copy must
+    // never point at the old salt once the new ciphertext starts being promoted.
+    await persistence.saveCredentialsFile({ encSalt: newEncSalt, pinHash, pinSalt });
 
     // 5. PROMOTE: apply credentials and copy staged ciphertext over the real files.
     //    A crash anywhere in this step is finished by finishPinChangeRecovery().
