@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Last updated: 2026-10-23 | v1.5.2 (Form 8949 boxes G–L, wallet reporting, Notice 2026-20) | was 2026-09-28 v1.5.1 — Full help guide: wallets vs. exchanges, transfer workflow, reconciliation (auto-match, Unmatch, Ambiguous), Specific ID, reports, backups -->
+<!-- Last updated: 2026-12-05 | v1.5.3 (off-computer backups, key store recovery) | was 2026-10-23 v1.5.2 (Form 8949 boxes G–L, wallet reporting, Notice 2026-20) | was 2026-09-28 v1.5.1 — Full help guide: wallets vs. exchanges, transfer workflow, reconciliation (auto-match, Unmatch, Ambiguous), Specific ID, reports, backups -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -816,7 +816,7 @@ code {
   <div class="page-header">
     <h1>Help <span class="accent">Guide</span></h1>
     <p>From your first import to Form 8949: how Sovereign Tax tracks your bitcoin, and how to record every buy, sale and transfer so your cost basis is right.</p>
-    <span class="version-tag">Updated for version 1.5.2</span>
+    <span class="version-tag">Updated for version 1.5.3</span>
   </div>
 
   <!-- ── Table of Contents ── -->
@@ -856,7 +856,7 @@ code {
     <p>Sovereign Tax runs entirely on your computer. There is no account and no cloud: your data is stored locally and encrypted with a key derived from your PIN. On first launch you accept the Terms of Service and choose a <strong>4&ndash;6 digit PIN</strong>; after that, the app opens to a lock screen.</p>
     <div class="info-box">
       <h4>Keep backups</h4>
-      <p>Because nothing is stored in the cloud, your backups are the only copy of your data outside this computer. Create one in <span class="ui">Settings &rarr; Backup &amp; Restore</span> after each work session (see <a href="#backup" style="color:var(--accent)">Settings, backups and privacy</a>).</p>
+      <p>Because nothing is stored in the cloud, your backups are the only copy of your data outside this computer. Create one in <span class="ui">Settings &rarr; Backup &amp; Restore</span> after each work session and save the copy somewhere off this computer, such as an external drive, NAS or cloud folder (see <a href="#backup" style="color:var(--accent)">Settings, backups and privacy</a>).</p>
     </div>
 
     <h3 id="start-workflow">The workflow at a glance</h3>
@@ -1235,7 +1235,7 @@ code {
     <span class="section-label">Settings</span>
     <h2>Settings, backups and privacy</h2>
     <ul>
-      <li><strong>Backup &amp; Restore:</strong> create a password-protected backup file. You'll need that password to restore it. Backups you create are also listed inside the app, and you can restore from a file or from that list.</li>
+      <li><strong>Backup &amp; Restore:</strong> create a password-protected backup file. You'll need that password to restore it. When you create one, the app keeps a copy inside the app and asks where to save a second copy. Save that one somewhere off this computer (an external drive, NAS or cloud folder): the copy inside the app is lost if the computer is. The app shows when you last saved a backup outside the app and reminds you after 30 days. You can restore from a file or from the in-app list.</li>
       <li><strong>Wallets &mdash; Form 1099-DA reporting:</strong> mark each wallet as an exchange that sends a Form 1099-DA or as self-custody, and (for exchanges) which sales the 1099-DA shows basis for. This sets the Form 8949 box for each sale.</li>
       <li><strong>Live BTC Price:</strong> on, the app fetches prices from CoinGecko. Off, it runs fully offline.</li>
       <li><strong>Hide Amounts</strong> blurs all BTC and USD values, e.g. for screen sharing. <strong>PIN Lock</strong> changes your PIN.</li>
