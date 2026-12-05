@@ -21,6 +21,7 @@ import { ReconciliationView } from "./components/ReconciliationView";
 import { ReviewView } from "./components/ReviewView";
 import { hasPIN, hasTOSAccepted, prepareCredentials, CredentialStatus } from "./lib/persistence";
 import { KeyStoreMissing } from "./components/KeyStoreMissing";
+import { loadBackupReminderState, shouldShowBackupReminder, snoozeBackupReminder, BACKUP_REMINDER_DAYS } from "./lib/backup";
 
 function SaveErrorBanner() {
   const { saveError, clearSaveError } = useAppState();
@@ -34,6 +35,41 @@ function SaveErrorBanner() {
         className="shrink-0 px-2 py-0.5 rounded bg-white/20 hover:bg-white/30 text-xs font-medium transition-colors"
       >
         Got it
+      </button>
+    </div>
+  );
+}
+
+/** Nudges the user when there's data and no backup saved outside the app's own
+ *  folder in the last 30 days. In-app backups share a folder with the live data. */
+function BackupReminderBanner() {
+  const { transactions, selectedNav, setSelectedNav } = useAppState();
+  const [state, setState] = useState(() => loadBackupReminderState());
+  // Re-read when navigating (Settings records a new external backup)
+  useEffect(() => { setState(loadBackupReminderState()); }, [selectedNav]);
+
+  if (selectedNav === "settings") return null;
+  if (!shouldShowBackupReminder(state, transactions.length > 0)) return null;
+
+  const never = !state.lastExternalBackupAt;
+  return (
+    <div className="flex items-center gap-3 px-4 py-2 bg-orange-500/10 border-b border-orange-500/30 text-sm text-gray-800 dark:text-gray-200 shrink-0">
+      <span className="flex-1">
+        {never
+          ? "You haven't saved a backup outside the app yet. If this computer's app folder is lost, your data goes with it."
+          : `It's been over ${BACKUP_REMINDER_DAYS} days since your last backup outside the app.`}
+      </span>
+      <button
+        onClick={() => setSelectedNav("settings")}
+        className="shrink-0 px-3 py-1 rounded bg-orange-500 hover:bg-orange-600 text-white text-xs font-medium"
+      >
+        Back up now
+      </button>
+      <button
+        onClick={() => setState(snoozeBackupReminder())}
+        className="shrink-0 px-2 py-1 rounded text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+      >
+        Remind me in a week
       </button>
     </div>
   );
@@ -100,6 +136,7 @@ function AppContent() {
   return (
     <div className="flex flex-col h-screen overflow-hidden">
       <SaveErrorBanner />
+      <BackupReminderBanner />
       {/* Help bar */}
       <div className="flex items-center justify-end px-4 py-1.5 border-b border-gray-200 dark:border-white/[0.06] bg-gray-50 dark:bg-white/[0.02] shrink-0">
         <a
