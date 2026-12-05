@@ -683,6 +683,7 @@ export function SettingsView() {
                               const parsed = JSON.parse(content);
                               if (await downloadBackup(parsed)) {
                                 setReminderState(recordExternalBackup());
+                                setBackupStatus(null); // clear any "saved inside the app only" warning
                                 setRestoreStatus("Backup exported.");
                                 setTimeout(() => setRestoreStatus(null), 3000);
                               }
