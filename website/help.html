@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- Last updated: 2026-12-05 | v1.5.3 (off-computer backups, key store recovery) | was 2026-10-23 v1.5.2 (Form 8949 boxes G–L, wallet reporting, Notice 2026-20) | was 2026-09-28 v1.5.1 — Full help guide: wallets vs. exchanges, transfer workflow, reconciliation (auto-match, Unmatch, Ambiguous), Specific ID, reports, backups -->
+<!-- Last updated: 2026-12-07 | v1.5.4 (tax-loss harvesting: realistic savings estimate, lot selection) | was 2026-12-05 v1.5.3 (off-computer backups, key store recovery) | was 2026-10-23 v1.5.2 (Form 8949 boxes G–L, wallet reporting, Notice 2026-20) | was 2026-09-28 v1.5.1 — Full help guide: wallets vs. exchanges, transfer workflow, reconciliation (auto-match, Unmatch, Ambiguous), Specific ID, reports, backups -->
 <html lang="en">
 <head>
 <meta charset="UTF-8">
@@ -710,6 +710,14 @@ code {
     },
     {
       "@type": "Question",
+      "name": "How is the Tax Harvesting savings estimate calculated?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Harvested losses first offset gains you have already realized this calendar year (after any prior-year carryforward). Beyond that, at most $3,000 of net loss reduces ordinary income each year ($1,500 if married filing separately) and the rest carries forward, which is shown separately. The estimate uses the top federal rates, so it is an upper bound; state taxes are not included."
+      }
+    },
+    {
+      "@type": "Question",
       "name": "Why does Tax Harvesting have a wallet filter?",
       "acceptedAnswer": {
         "@type": "Answer",
@@ -816,7 +824,7 @@ code {
   <div class="page-header">
     <h1>Help <span class="accent">Guide</span></h1>
     <p>From your first import to Form 8949: how Sovereign Tax tracks your bitcoin, and how to record every buy, sale and transfer so your cost basis is right.</p>
-    <span class="version-tag">Updated for version 1.5.3</span>
+    <span class="version-tag">Updated for version 1.5.4</span>
   </div>
 
   <!-- ── Table of Contents ── -->
@@ -838,6 +846,7 @@ code {
       <li><a href="#specific-id">FIFO, Specific ID and Optimize</a></li>
       <li><a href="#review">Review checklist</a></li>
       <li><a href="#report">Tax Report and exports</a></li>
+      <li><a href="#harvesting">Tax-loss harvesting</a></li>
       <li><a href="#income">Income, donations and other views</a></li>
       <li><a href="#backup">Settings, backups and privacy</a></li>
       <li><a href="#start-over">Starting over for a tax year</a></li>
@@ -937,8 +946,8 @@ code {
       </ul>
     </div>
     <div class="screenshot-wrap">
-      <img src="screenshots/import-mapping-preview.png" alt="Import screen with the required Wallet / Exchange Name field, the Column Mapping with auto-detected columns, and the Data Preview" width="2430" height="2838" loading="lazy">
-      <div class="screenshot-caption">Import: the required Wallet / Exchange Name, then Column Mapping and Data Preview</div>
+      <img src="screenshots/import-mapping-preview.png?v=1.5.4" alt="Import screen with a Coinbase CSV loaded: the required Wallet / Exchange Name field and the Column Mapping with auto-detected columns and the Total-includes-fees checkbox" width="2432" height="2220" loading="lazy">
+      <div class="screenshot-caption">Import: the required Wallet / Exchange Name, then Column Mapping (the Data Preview is below it)</div>
     </div>
     <div class="step-card">
       <div class="step-header"><div class="step-num">3</div><h4>Import</h4></div>
@@ -969,7 +978,7 @@ code {
     </ul>
     <p>In <span class="ui">Transactions</span> you can search, filter by type and year, sort by any column, use <span class="ui">Edit</span> or delete on any row, and select several rows to delete them or change their Exchange together. <span class="ui">Export CSV</span> saves your full transaction list.</p>
     <div class="screenshot-wrap">
-      <img src="screenshots/transactions.png" alt="Transactions list with a banner about Transfer Ins that need a source wallet, and Lots, Edit, Del and Assign buttons on the rows" width="2930" height="1844" loading="lazy">
+      <img src="screenshots/transactions.png?v=1.5.4" alt="Transactions list for 2025 with wallet-mismatch and unassigned-transfer banners, the Optimize button, and Lots, Edit, Del and a red Assign on the Transfer In row" width="2432" height="1840" loading="lazy">
       <div class="screenshot-caption">Transactions: Lots, Edit and Del on each row, and a red Assign on Transfer Ins that still need a source wallet</div>
     </div>
     <div class="info-box">
@@ -1120,7 +1129,7 @@ code {
       <li><span class="ui">Simulate Sale</span> previews a hypothetical sale without recording anything. With Specific ID, the lots you pick carry over to Add Transaction. <span class="ui">Compare Methods</span> shows FIFO against optimal Specific ID.</li>
     </ul>
     <div class="screenshot-wrap">
-      <img src="screenshots/compare-methods.png" alt="Compare Methods view showing total, short-term and long-term gains under FIFO and optimal Specific ID, with the estimated savings" width="2438" height="2214" loading="lazy">
+      <img src="screenshots/compare-methods.png?v=1.5.4" alt="Compare Methods view showing total, short-term and long-term gains under FIFO and optimal Specific ID, with the estimated reduction in taxable gains" width="2432" height="1943" loading="lazy">
       <div class="screenshot-caption">Compare Methods: FIFO against optimal Specific ID for the selected year</div>
     </div>
   </div>
@@ -1142,12 +1151,12 @@ code {
       <li><strong>Optimize lot selections</strong> (optional): apply Specific ID to lower your tax. You can always revert to FIFO.</li>
     </ol>
     <div class="screenshot-wrap">
-      <img src="screenshots/review-view-issues.png" alt="Review checklist for 2024 needing attention: two Transfer Ins with Assign buttons, one wallet mismatch, and sales that can be optimized" width="2908" height="1850" loading="lazy">
-      <div class="screenshot-caption">Review with items to fix: Transfer Ins to assign, a wallet mismatch, and sales that can be optimized</div>
+      <img src="screenshots/review-view-issues.png?v=1.5.4" alt="Review checklist for 2025 needing attention: a Transfer In with an Assign button, a wallet mismatch, wallets to classify for Form 8949, and sales that can be optimized" width="2432" height="2220" loading="lazy">
+      <div class="screenshot-caption">Review with items to fix: a Transfer In to assign, a wallet mismatch, wallets to classify for Form 8949, and sales that can be optimized</div>
     </div>
     <p>When everything is green, your data is ready for the Tax Report.</p>
     <div class="screenshot-wrap">
-      <img src="screenshots/review-view.png" alt="Review checklist with every check green and a Ready to File card linking to the Tax Report" width="2912" height="1846" loading="lazy">
+      <img src="screenshots/review-view.png?v=1.5.4" alt="Review checklist with every check green, including Form 8949 Wallet Reporting, and a Ready to File card linking to the Tax Report" width="2432" height="1465" loading="lazy">
       <div class="screenshot-caption">Review when everything is green: Ready to File</div>
     </div>
   </div>
@@ -1189,9 +1198,38 @@ code {
       </table>
     </div>
     <div class="screenshot-wrap">
-      <img src="screenshots/tax-report.png" alt="Tax Report for 2025 with the yearly summary, the export buttons, and each sale with its short-term, long-term or mixed term" width="2434" height="2222" loading="lazy">
-      <div class="screenshot-caption">Tax Report: the yearly summary, the exports, and every disposition with its term</div>
+      <img src="screenshots/tax-report.png?v=1.5.4" alt="Tax Report for 2025 with the Specific ID status, the yearly summary, the capital loss deduction, the Form 8283 donation reference and the export buttons" width="2432" height="2220" loading="lazy">
+      <div class="screenshot-caption">Tax Report: the yearly summary, the capital loss deduction, donations, and the exports (every disposition is listed below)</div>
     </div>
+  </div>
+
+  <hr class="divider">
+
+  <div class="section" id="harvesting">
+    <span class="section-label">Views</span>
+    <h2>Tax-loss harvesting</h2>
+    <p>When bitcoin trades below what you paid for some of your coins, selling those coins realizes a capital loss. That loss offsets this year's gains, and beyond that it can reduce your other income. <span class="ui">Tax Harvesting</span> (under Insights) shows which of your lots are underwater at the live price and what harvesting them could be worth.</p>
+    <ul>
+      <li><strong>Lots with Unrealized Losses:</strong> every lot currently worth less than its cost basis, with its wallet, amount, cost basis, current value, loss, and whether it is short-term or long-term.</li>
+      <li><strong>Choose the lots:</strong> tick or untick each lot (or all of them). The summary and the simulation use only the ticked lots.</li>
+      <li><strong>Summary:</strong> the selected losses, the gains you have already realized this year across all wallets, the net after harvesting, and the estimated tax savings.</li>
+      <li><strong>Simulate Harvest:</strong> shows the proceeds, cost basis and realized loss of selling exactly the ticked lots. Nothing is sold: Sovereign Tax never trades for you.</li>
+    </ul>
+
+    <div class="screenshot-wrap">
+      <img src="screenshots/tax-harvesting.png?v=1.5.4" alt="Tax-Loss Harvesting view for the Coinbase wallet: three underwater lots with checkboxes, realized gains this year, net after harvesting, estimated tax savings, the estimate note, and the Simulate Harvest button" width="2432" height="1425" loading="lazy">
+      <div class="screenshot-caption">Tax Harvesting: tick the lots to harvest; the summary and estimate update as you choose</div>
+    </div>
+
+    <h3 id="harvesting-estimate">How the savings estimate works</h3>
+    <p>A harvest happens when you sell, so the estimate always uses <strong>the current calendar year</strong>, even if you are preparing last year's return. Harvested losses first offset this year's realized gains (after any prior-year carryforward you entered in Settings). Past that, at most <strong>$3,000</strong> of net loss reduces your ordinary income each year ($1,500 if married filing separately); the rest carries forward to future years and is shown separately as "carried forward".</p>
+    <p>The estimate uses the top federal rates (37% short-term, 23.8% long-term), so it is an upper bound: if your tax rate is lower, your savings are lower too. State taxes are not included.</p>
+
+    <div class="info-box">
+      <h4>Before you sell</h4>
+      <p>Each sale has to come from one wallet (per-wallet rules from 2025), so choose a wallet to simulate a harvest. If you buy back right away, the new coins get a new, lower cost basis and a new holding period. The wash-sale rule doesn't currently apply to cryptocurrency, but proposed legislation could change that. Talk to a tax professional before acting on a harvest.</p>
+    </div>
+    <p>After you sell, import the sale as usual. To report it with the exact lots you harvested, click <span class="ui">Lots</span> on the sell in <span class="ui">Transactions</span> and choose them (see <a href="#specific-id" style="color:var(--accent)">FIFO, Specific ID and Optimize</a>).</p>
   </div>
 
   <hr class="divider">
@@ -1207,20 +1245,20 @@ code {
       <li><strong>Income:</strong> mining, rewards, interest and fork income, taxed as ordinary income at fair market value on the date received (Schedule 1).</li>
       <li><strong>Holdings:</strong> your current lots with cost basis and unrealized gain or loss. Filter by wallet.</li>
       <li><strong>Lot Maturity:</strong> when each lot becomes long-term.</li>
-      <li><strong>Tax Harvesting:</strong> lots trading below their cost basis that could offset this year's gains.</li>
+      <li><strong>Tax Harvesting:</strong> lots trading below their cost basis that could offset this year's gains (see <a href="#harvesting" style="color:var(--accent)">Tax-loss harvesting</a>).</li>
       <li><strong>Multi-Year:</strong> gains and losses across all your tax years.</li>
       <li><strong>Audit Log:</strong> a timestamped record of every import, edit, deletion and lot election.</li>
     </ul>
     <div class="screenshot-wrap">
-      <img src="screenshots/lot-maturity.png" alt="Lot Maturity view listing each lot with its purchase date, days held, long-term date and status" width="2432" height="2220" loading="lazy">
+      <img src="screenshots/lot-maturity.png?v=1.5.4" alt="Lot Maturity view listing each lot with its purchase date, cost per BTC, days held, long-term date and status" width="2432" height="1925" loading="lazy">
       <div class="screenshot-caption">Lot Maturity: when each lot becomes long-term</div>
     </div>
     <div class="screenshot-wrap">
-      <img src="screenshots/multi-year.png" alt="Multi-Year Dashboard with a gain and loss bar per year and a table of short-term, long-term and total results with a lifetime row" width="2432" height="2222" loading="lazy">
+      <img src="screenshots/multi-year.png?v=1.5.4" alt="Multi-Year Dashboard with a gain and loss bar per year and a table of short-term, long-term and total results with a lifetime row" width="2432" height="1200" loading="lazy">
       <div class="screenshot-caption">Multi-Year: gains and losses for each year, with a lifetime total</div>
     </div>
     <div class="screenshot-wrap">
-      <img src="screenshots/audit-log.png" alt="Audit Log listing timestamped entries for imports, edits, lot elections and unlocks" width="2430" height="2218" loading="lazy">
+      <img src="screenshots/audit-log.png?v=1.5.4" alt="Audit Log listing timestamped entries for imports, edits, a backup, lot elections and unlocks" width="2432" height="1267" loading="lazy">
       <div class="screenshot-caption">Audit Log: every import, edit, deletion and lot election, with timestamps</div>
     </div>
   </div>
@@ -1448,6 +1486,13 @@ code {
       <summary>What happens if I edit or delete a Buy that Specific ID elections use?</summary>
       <div class="accordion-body">
         <p>If an edit changes which lots exist (a lower amount, a different wallet or a different type), or you delete the Buy, any Specific ID elections that used its lots are removed. Those sales go back to FIFO until you choose lots again with <span class="ui">Lots</span>. This keeps stale lot references out of your tax figures.</p>
+      </div>
+    </details>
+
+    <details class="accordion">
+      <summary>How is the Tax Harvesting savings estimate calculated?</summary>
+      <div class="accordion-body">
+        <p>Harvested losses first offset gains you have already realized this calendar year (after any prior-year carryforward). Beyond that, at most $3,000 of net loss reduces ordinary income each year ($1,500 if married filing separately), and the rest carries forward, shown separately as "carried forward". The estimate uses the top federal rates, so it is an upper bound; state taxes are not included. See <a href="#harvesting-estimate">How the savings estimate works</a>.</p>
       </div>
     </details>
 

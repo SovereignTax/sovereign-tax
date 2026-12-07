@@ -1,12 +1,12 @@
 {
-  "latest": "1.5.3",
+  "latest": "1.5.4",
   "url": "https://sovereigntax.io",
-  "releaseDate": "2026-12-05",
-  "notes": "Safer data storage and backups. Your unlock key is now stored next to your encrypted data, so clearing the app's browser storage (for example with a cleanup utility or a computer migration) no longer locks you out, and if the key is ever missing the app shows recovery steps instead of starting over. Create Backup now asks where to save a copy (an external drive, NAS or cloud folder), and the app reminds you if you haven't saved one outside the app in 30 days. 745 automated tests.",
+  "releaseDate": "2026-12-07",
+  "notes": "Tax-loss harvesting upgrade: tick the underwater lots you want to harvest, and the savings estimate now counts only losses you can use this year (offsets against this year's gains, then up to $3,000 against income) and shows the rest as carried forward. Also fixes: spreadsheet dates in Excel number format now import on the correct day, a sale on the exact one-year anniversary is correctly short-term, and a few edit and backup-restore edge cases. 787 automated tests.",
   "downloads": {
-    "macos": "https://sovereigntax.io/downloads/ae721c16-160d-49ff-a7d6-42b2f258a899.dmg",
-    "windows": "https://sovereigntax.io/downloads/2396e7fe-2bdf-4640-b24b-f2d2cbd83ab4.exe",
-    "linux": "https://sovereigntax.io/downloads/5a969119-77a8-4e10-a47e-7001f73dfec1.deb",
-    "linux-rpm": "https://sovereigntax.io/downloads/6d01bca1-8a31-431c-b764-3693c3d6c6e0.rpm"
+    "macos": "https://sovereigntax.io/downloads/37e34d8d-1b6d-4235-8434-3106fe94d140.dmg",
+    "windows": "https://sovereigntax.io/downloads/1d26cc33-a90f-4ff3-a75b-976da1d3da2c.exe",
+    "linux": "https://sovereigntax.io/downloads/4b77ab57-ca98-4e95-aead-e968de1ae861.deb",
+    "linux-rpm": "https://sovereigntax.io/downloads/e18fff80-68e3-48d3-a153-e589710b11ff.rpm"
   }
 }
