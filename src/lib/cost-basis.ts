@@ -28,9 +28,13 @@ export function daysBetween(d1: string, d2: string): number {
 export function isMoreThanOneYear(acquiredDate: string, soldDate: string): boolean {
   const acquired = new Date(acquiredDate);
   const sold = new Date(soldDate);
-  const oneYearLater = new Date(acquired);
-  oneYearLater.setFullYear(oneYearLater.getFullYear() + 1);
-  return sold > oneYearLater;
+  // Compare LOCAL CALENDAR DATES, never timestamps: a sale on the anniversary date is
+  // short-term whatever its time of day. Comparing full timestamps marked an
+  // anniversary-day sale long-term whenever it happened later in the day than the buy.
+  // Date rolls Feb 29 + 1 year to Mar 1, so a Feb 29 buy is long-term from Mar 2.
+  const anniversary = new Date(acquired.getFullYear() + 1, acquired.getMonth(), acquired.getDate());
+  const soldDay = new Date(sold.getFullYear(), sold.getMonth(), sold.getDate());
+  return soldDay > anniversary;
 }
 
 /** Format date for display */

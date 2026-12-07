@@ -118,6 +118,39 @@ describe("isMoreThanOneYear", () => {
     // Sold Mar 2 2025: IS long-term
     expect(isMoreThanOneYear("2024-02-29T12:00:00Z", "2025-03-02T12:00:00Z")).toBe(true);
   });
+  // Regression: holding periods count calendar days, not timestamps. A sale on the
+  // anniversary DATE is short-term whatever the time of day — comparing full
+  // timestamps marked it long-term when the sale was later in the day than the buy.
+  it("anniversary-day sale is short-term even when later in the day than the buy", () => {
+    expect(isMoreThanOneYear("2025-03-10T15:00:00Z", "2026-03-10T23:00:00Z")).toBe(false);
+  });
+
+  it("anniversary-day sale is short-term when earlier in the day than the buy", () => {
+    expect(isMoreThanOneYear("2025-03-10T23:00:00Z", "2026-03-10T15:00:00Z")).toBe(false);
+  });
+
+  it("day after the anniversary is long-term at any time of day", () => {
+    expect(isMoreThanOneYear("2025-03-10T23:00:00Z", "2026-03-11T15:00:00Z")).toBe(true);
+    expect(isMoreThanOneYear("2025-03-10T15:00:00Z", "2026-03-11T00:30:00-06:00")).toBe(true);
+  });
+
+  it("uses local calendar dates for timestamps near midnight", () => {
+    // Bought Mar 10 local (23:30 Chicago = 05:30Z Mar 11), sold Mar 11 local the next year:
+    // the local dates are Mar 10 → Mar 11, one day past the anniversary → long-term.
+    expect(isMoreThanOneYear("2025-03-11T04:30:00Z", "2026-03-11T18:00:00Z")).toBe(true);
+  });
+
+  it("an anniversary-day sale stays short-term through calculate()", () => {
+    const txns = [
+      // Imported CSVs keep time of day: the sale is later in the day than the buy.
+      { ...buy("2025-03-10", 1, 50000), date: "2025-03-10T14:00:00.000Z" },
+      { ...sell("2026-03-10", 1, 80000), date: "2026-03-10T21:00:00.000Z" },
+    ];
+    const { sales } = calculate(txns, AccountingMethod.FIFO);
+    expect(sales).toHaveLength(1);
+    expect(sales[0].isLongTerm).toBe(false);
+    expect(sales[0].lotDetails[0].isLongTerm).toBe(false);
+  });
 });
 
 // ═══════════════════════════════════════════════════════

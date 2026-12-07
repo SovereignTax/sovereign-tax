@@ -113,33 +113,33 @@ describe("parseDate", () => {
   it("converts Excel serial date 44192 to Dec 27, 2020", () => {
     const d = parseDate("44192");
     expect(d).not.toBeNull();
-    expect(d!.getUTCFullYear()).toBe(2020);
-    expect(d!.getUTCMonth()).toBe(11); // December
-    expect(d!.getUTCDate()).toBe(27);
+    expect(d!.getFullYear()).toBe(2020);
+    expect(d!.getMonth()).toBe(11); // December
+    expect(d!.getDate()).toBe(27);
   });
 
   it("converts Excel serial date 44927 to Jan 1, 2023", () => {
     const d = parseDate("44927");
     expect(d).not.toBeNull();
-    expect(d!.getUTCFullYear()).toBe(2023);
-    expect(d!.getUTCMonth()).toBe(0); // January
-    expect(d!.getUTCDate()).toBe(1);
+    expect(d!.getFullYear()).toBe(2023);
+    expect(d!.getMonth()).toBe(0); // January
+    expect(d!.getDate()).toBe(1);
   });
 
   it("converts Excel serial date 1 to Jan 1, 1900", () => {
     const d = parseDate("1");
     expect(d).not.toBeNull();
-    expect(d!.getUTCFullYear()).toBe(1900);
-    expect(d!.getUTCMonth()).toBe(0); // January
-    expect(d!.getUTCDate()).toBe(1);
+    expect(d!.getFullYear()).toBe(1900);
+    expect(d!.getMonth()).toBe(0); // January
+    expect(d!.getDate()).toBe(1);
   });
 
   it("converts Excel serial date 45658 to Jan 1, 2025", () => {
     const d = parseDate("45658");
     expect(d).not.toBeNull();
-    expect(d!.getUTCFullYear()).toBe(2025);
-    expect(d!.getUTCMonth()).toBe(0); // January
-    expect(d!.getUTCDate()).toBe(1);
+    expect(d!.getFullYear()).toBe(2025);
+    expect(d!.getMonth()).toBe(0); // January
+    expect(d!.getDate()).toBe(1);
   });
 
   it("does not treat numbers > 60000 as Excel serial dates", () => {
@@ -163,17 +163,17 @@ describe("parseDate", () => {
   it("converts Excel decimal serial 44192.5 to Dec 27, 2020 (noon)", () => {
     const d = parseDate("44192.5");
     expect(d).not.toBeNull();
-    expect(d!.getUTCFullYear()).toBe(2020);
-    expect(d!.getUTCMonth()).toBe(11); // December
-    expect(d!.getUTCDate()).toBe(27);
+    expect(d!.getFullYear()).toBe(2020);
+    expect(d!.getMonth()).toBe(11); // December
+    expect(d!.getDate()).toBe(27);
   });
 
   it("converts Excel decimal serial 44192.75 to Dec 27, 2020 (6pm)", () => {
     const d = parseDate("44192.75");
     expect(d).not.toBeNull();
-    expect(d!.getUTCFullYear()).toBe(2020);
-    expect(d!.getUTCMonth()).toBe(11);
-    expect(d!.getUTCDate()).toBe(27);
+    expect(d!.getFullYear()).toBe(2020);
+    expect(d!.getMonth()).toBe(11);
+    expect(d!.getDate()).toBe(27);
   });
 });
 
@@ -182,32 +182,56 @@ describe("parseDate", () => {
 // ═══════════════════════════════════════════════════════
 
 describe("excelSerialToDate", () => {
+  // Regression: serials used to come back as UTC midnight, which is the previous LOCAL
+  // day in US timezones, so a Jan 1 sale landed in the prior tax year. The test run is
+  // pinned to America/Chicago (vite.config.ts test.env) so this would fail again.
+  it("serial 45658 is Jan 1, 2025 in LOCAL time (tax-year boundary)", () => {
+    const d = excelSerialToDate(45658);
+    expect(d.getFullYear()).toBe(2025);
+    expect(d.getMonth()).toBe(0);
+    expect(d.getDate()).toBe(1);
+  });
+
+  it("keeps the fractional time of day in local time", () => {
+    const d = excelSerialToDate(45658.75); // Jan 1, 2025 18:00
+    expect(d.getFullYear()).toBe(2025);
+    expect(d.getDate()).toBe(1);
+    expect(d.getHours()).toBe(18);
+  });
+
+  it("parseDate on a Dec 31 serial stays in the earlier year", () => {
+    const d = parseDate("45657")!; // Dec 31, 2024
+    expect(d.getFullYear()).toBe(2024);
+    expect(d.getMonth()).toBe(11);
+    expect(d.getDate()).toBe(31);
+  });
+
   it("serial 1 = Jan 1, 1900", () => {
     const d = excelSerialToDate(1);
-    expect(d.getUTCFullYear()).toBe(1900);
-    expect(d.getUTCMonth()).toBe(0);
-    expect(d.getUTCDate()).toBe(1);
+    expect(d.getFullYear()).toBe(1900);
+    expect(d.getMonth()).toBe(0);
+    expect(d.getDate()).toBe(1);
   });
 
   it("serial 59 = Feb 28, 1900 (last day before Lotus bug)", () => {
     const d = excelSerialToDate(59);
-    expect(d.getUTCFullYear()).toBe(1900);
-    expect(d.getUTCMonth()).toBe(1); // February
-    expect(d.getUTCDate()).toBe(28);
+    expect(d.getFullYear()).toBe(1900);
+    expect(d.getMonth()).toBe(1); // February
+    expect(d.getDate()).toBe(28);
   });
 
   it("serial 61 = Mar 1, 1900 (skips fake Feb 29)", () => {
     const d = excelSerialToDate(61);
-    expect(d.getUTCFullYear()).toBe(1900);
-    expect(d.getUTCMonth()).toBe(2); // March
-    expect(d.getUTCDate()).toBe(1);
+    expect(d.getFullYear()).toBe(1900);
+    expect(d.getMonth()).toBe(2); // March
+    expect(d.getDate()).toBe(1);
   });
 
   it("serial 44192 = Dec 27, 2020", () => {
     const d = excelSerialToDate(44192);
-    expect(d.getUTCFullYear()).toBe(2020);
-    expect(d.getUTCMonth()).toBe(11);
-    expect(d.getUTCDate()).toBe(27);
+    expect(d.getFullYear()).toBe(2020);
+    expect(d.getMonth()).toBe(11);
+    expect(d.getDate()).toBe(27);
   });
 });
 

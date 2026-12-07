@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isMaterialChange } from "../app-state";
+import { isMaterialChange, effectiveWalletChanged, buyEditBreaksLots, restoredCarryforward } from "../app-state";
 import { createTransaction, Transaction, SaleRecord } from "../models";
 import { TransactionType, AccountingMethod } from "../types";
 
@@ -425,11 +425,8 @@ describe("Buy edit invalidates Specific ID elections", () => {
     updates: Partial<Omit<ReturnType<typeof createTransaction>, "id">>,
     allSales: SaleRecord[]
   ): SaleRecord[] {
-    if (original.transactionType !== TransactionType.Buy) return allSales;
-    const btcDecreased = updates.amountBTC !== undefined && Math.round(updates.amountBTC * 1e8) < Math.round(original.amountBTC * 1e8);
-    const walletChanged = updates.wallet !== undefined && updates.wallet !== original.wallet;
-    const typeChanged = updates.transactionType !== undefined && updates.transactionType !== TransactionType.Buy;
-    if (!btcDecreased && !walletChanged && !typeChanged) return allSales;
+    // Uses the SAME predicate updateTransaction() uses, so these tests can't drift from it.
+    if (!buyEditBreaksLots(original, updates)) return allSales;
     const staleSaleIds = allSales
       .filter((s) => s.method === AccountingMethod.SpecificID && s.lotDetails.some((d) => d.lotId === original.id))
       .map((s) => s.id);
@@ -516,5 +513,110 @@ describe("Buy edit invalidates Specific ID elections", () => {
     const r2 = makeSaleRecordWithLot(b1.id);
     const remaining = simulateBuyEditInvalidation(b1, { wallet: "Ledger" }, [r1, r2]);
     expect(remaining).toHaveLength(0);
+  });
+});
+
+// ═══════════════════════════════════════════════════════
+// Effective wallet (wallet || exchange) — regression for exchange edits
+// on transactions with no Wallet set. The engine keys lots and sales by
+// wallet || exchange, so an Exchange edit there moves the transaction.
+// ═══════════════════════════════════════════════════════
+
+function makeBuyTxn(overrides?: Partial<Parameters<typeof createTransaction>[0]>) {
+  return createTransaction({
+    date: new Date("2024-01-10T12:00:00").toISOString(),
+    transactionType: TransactionType.Buy,
+    amountBTC: 1,
+    pricePerBTC: 40000,
+    totalUSD: 40000,
+    exchange: "Coinbase",
+    notes: "",
+    ...overrides,
+  });
+}
+
+describe("effectiveWalletChanged", () => {
+  it("is true for an exchange edit when no wallet is set", () => {
+    const txn = makeBuyTxn({ wallet: undefined });
+    expect(effectiveWalletChanged(txn, { exchange: "Kraken" })).toBe(true);
+  });
+
+  it("is false for an exchange edit when a wallet is set (wallet wins)", () => {
+    const txn = makeBuyTxn({ wallet: "Coinbase" });
+    expect(effectiveWalletChanged(txn, { exchange: "Kraken" })).toBe(false);
+  });
+
+  it("ignores case and whitespace", () => {
+    const txn = makeBuyTxn({ wallet: undefined, exchange: "Coinbase" });
+    expect(effectiveWalletChanged(txn, { exchange: "  coinbase " })).toBe(false);
+  });
+
+  it("is true when the wallet is cleared and the exchange differs", () => {
+    const txn = makeBuyTxn({ wallet: "Ledger", exchange: "Coinbase" });
+    expect(effectiveWalletChanged(txn, { wallet: undefined })).toBe(true);
+  });
+
+  it("is false when the edit touches neither wallet nor exchange", () => {
+    const txn = makeBuyTxn({ wallet: undefined });
+    expect(effectiveWalletChanged(txn, { notes: "x", pricePerBTC: 41000 })).toBe(false);
+  });
+});
+
+describe("isMaterialChange — effective wallet", () => {
+  it("treats an exchange edit as material when the sell has no wallet", () => {
+    const txn = makeSell({ wallet: undefined });
+    expect(isMaterialChange(txn, { exchange: "Kraken" })).toBe(true);
+  });
+});
+
+describe("buyEditBreaksLots", () => {
+  it("breaks lots on an exchange edit when no wallet is set", () => {
+    expect(buyEditBreaksLots(makeBuyTxn({ wallet: undefined }), { exchange: "Kraken" })).toBe(true);
+  });
+
+  it("does not break lots on an exchange edit when a wallet is set", () => {
+    expect(buyEditBreaksLots(makeBuyTxn({ wallet: "Coinbase" }), { exchange: "Kraken" })).toBe(false);
+  });
+
+  it("breaks lots when the amount decreases, not when it increases", () => {
+    const txn = makeBuyTxn({ wallet: "Coinbase" });
+    expect(buyEditBreaksLots(txn, { amountBTC: 0.5 })).toBe(true);
+    expect(buyEditBreaksLots(txn, { amountBTC: 2 })).toBe(false);
+  });
+
+  it("breaks lots when the type changes away from Buy", () => {
+    expect(buyEditBreaksLots(makeBuyTxn({ wallet: "Coinbase" }), { transactionType: TransactionType.Sell })).toBe(true);
+  });
+
+  it("does not break lots on price, date or notes edits", () => {
+    const txn = makeBuyTxn({ wallet: "Coinbase" });
+    expect(buyEditBreaksLots(txn, { pricePerBTC: 1, totalUSD: 1, notes: "n", date: new Date("2024-02-01").toISOString() })).toBe(false);
+  });
+
+  it("is false for non-Buy transactions", () => {
+    expect(buyEditBreaksLots(makeSell({ wallet: undefined }), { exchange: "Kraken" })).toBe(false);
+  });
+});
+
+// ═══════════════════════════════════════════════════════
+// Backup restore — carryforward is dataset-coupled
+// ═══════════════════════════════════════════════════════
+
+describe("restoredCarryforward", () => {
+  it("uses the ST/LT fields when present", () => {
+    expect(restoredCarryforward({ priorCarryforwardST: -1000, priorCarryforwardLT: -2000 })).toEqual({ st: -1000, lt: -2000 });
+  });
+
+  it("defaults the missing half to 0 when only one of ST/LT is present", () => {
+    expect(restoredCarryforward({ priorCarryforwardLT: -2000 })).toEqual({ st: 0, lt: -2000 });
+  });
+
+  it("migrates the legacy single field to ST", () => {
+    expect(restoredCarryforward({ priorCarryforward: -3000 })).toEqual({ st: -3000, lt: 0 });
+  });
+
+  it("resets to 0 when the backup has no carryforward at all", () => {
+    // Regression: the pre-restore session's carryforward used to survive the restore.
+    expect(restoredCarryforward({})).toEqual({ st: 0, lt: 0 });
   });
 });

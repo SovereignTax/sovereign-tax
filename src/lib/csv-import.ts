@@ -270,8 +270,15 @@ export function excelSerialToDate(serial: number): Date {
   // Lotus 1-2-3 bug: serial 60 = Feb 29, 1900 (doesn't exist).
   // For serials > 59, the real date is one day less than Excel thinks.
   const corrected = serial > 59 ? serial - 1 : serial;
-  const ms = excelEpoch.getTime() + corrected * 86400000;
-  return new Date(ms);
+  const utc = new Date(excelEpoch.getTime() + corrected * 86400000);
+  // Excel serials carry no timezone: day N is a calendar date in the user's local time.
+  // Rebuild from the UTC components as a LOCAL date — returning the UTC instant put
+  // every serial date on the previous local day in US timezones (a Jan 1 sale landed
+  // in the prior tax year).
+  return new Date(
+    utc.getUTCFullYear(), utc.getUTCMonth(), utc.getUTCDate(),
+    utc.getUTCHours(), utc.getUTCMinutes(), utc.getUTCSeconds(), utc.getUTCMilliseconds()
+  );
 }
 
 /** Parse a date string trying multiple formats */

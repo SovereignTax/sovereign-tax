@@ -14,6 +14,12 @@ export default defineConfig(async () => ({
     __APP_VERSION__: JSON.stringify(pkg.version),
   },
   clearScreen: false,
+  test: {
+    // Pin tests to a US timezone: date bugs that only show up away from UTC (dates
+    // landing on the previous local day, wrong tax year) must fail here, not pass
+    // silently on a UTC machine.
+    env: { TZ: "America/Chicago" },
+  },
   server: {
     port: 1420,
     strictPort: true,

@@ -12,6 +12,7 @@
  */
 
 import { computeCarryforward, CarryforwardResult } from "./carryforward";
+import { Lot, SaleRecord } from "./models";
 
 /** Federal max ordinary rate — applies to net short-term gains and the $3,000 deduction. */
 export const ST_MAX_RATE = 0.37;
@@ -60,6 +61,39 @@ export function estimateCapitalTax(cf: CarryforwardResult): number {
   // character of the side that was a gain.
   if (st < 0) return (st + lt) * LT_MAX_RATE;
   return (st + lt) * ST_MAX_RATE;
+}
+
+/**
+ * The tax year a harvest falls in: the year the losing lots would be sold — today's
+ * local calendar year — never the Tax Year chosen elsewhere in the app. Netting a
+ * harvest against another year's gains estimates savings on a return it can't affect.
+ */
+export function harvestTaxYear(now: Date = new Date()): number {
+  return now.getFullYear();
+}
+
+/**
+ * Realized short-term and long-term gain/loss for one tax year (all wallets — gains
+ * and losses net on the whole return). Split per lot so mixed-term sales count
+ * correctly. Donations are excluded: they realize no gain or loss.
+ */
+export function realizedGainLossForYear(sales: SaleRecord[], year: number): { st: number; lt: number } {
+  let st = 0;
+  let lt = 0;
+  for (const s of sales) {
+    if (s.isDonation || new Date(s.saleDate).getFullYear() !== year) continue;
+    for (const d of s.lotDetails) {
+      const gl = d.amountBTC * s.salePricePerBTC - d.totalCost;
+      if (d.isLongTerm) lt += gl; else st += gl;
+    }
+  }
+  return { st, lt };
+}
+
+/** Distinct wallets (normalized) the given lots sit in. A single harvest sale must
+ *  come from one wallet under the 2025+ per-wallet rules. */
+export function walletsOfLots(lots: Pick<Lot, "wallet" | "exchange">[]): string[] {
+  return Array.from(new Set(lots.map((l) => (l.wallet || l.exchange || "").trim().toLowerCase())));
 }
 
 export function estimateHarvestSavings(input: HarvestEstimateInput): HarvestEstimate {

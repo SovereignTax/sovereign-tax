@@ -5,10 +5,10 @@ import { formatUSD, formatBTC, formatDate } from "../lib/utils";
 import { AccountingMethod } from "../lib/types";
 import { SaleRecord } from "../lib/models";
 import { HelpPanel } from "./HelpPanel";
-import { estimateHarvestSavings } from "../lib/harvest";
+import { estimateHarvestSavings, harvestTaxYear, realizedGainLossForYear, walletsOfLots } from "../lib/harvest";
 
 export function TaxLossHarvestingView() {
-  const { allTransactions, selectedYear, setSelectedYear, availableYears, priceState, fetchPrice, recordedSales, availableWallets, priorCarryforwardST, priorCarryforwardLT } = useAppState();
+  const { allTransactions, selectedYear, priceState, fetchPrice, recordedSales, availableWallets, priorCarryforwardST, priorCarryforwardLT } = useAppState();
   const [harvestResult, setHarvestResult] = useState<SaleRecord | null>(null);
   const [selectedWallet, setSelectedWallet] = useState("");
   // Lots the user unticked. Tracking exclusions (not inclusions) keeps newly
@@ -65,15 +65,16 @@ export function TaxLossHarvestingView() {
   const stHarvestable = selectedLots.filter((l) => !l.isLongTerm).reduce((a, l) => a + l.unrealizedGL, 0);
   const ltHarvestable = selectedLots.filter((l) => l.isLongTerm).reduce((a, l) => a + l.unrealizedGL, 0);
 
-  // This year's realized gain/loss across ALL wallets, split ST/LT from lot details
-  // (handles mixed-term sales). Capital gains and losses net on the whole return
-  // (Schedule D), so the savings estimate must use the full-year figure. The
-  // per-wallet rule (Treas. Reg. §1.1012-1(j)) governs which lots a sale may use,
-  // which is why the lot list and simulation stay wallet-scoped.
-  // Donations are excluded: they realize no gain or loss.
-  const salesThisYear = result.sales.filter((s) => !s.isDonation && new Date(s.saleDate).getFullYear() === selectedYear);
-  const realizedST = salesThisYear.reduce((a, s) => a + s.lotDetails.filter((d) => !d.isLongTerm).reduce((sum, d) => sum + (d.amountBTC * s.salePricePerBTC - d.totalCost), 0), 0);
-  const realizedLT = salesThisYear.reduce((a, s) => a + s.lotDetails.filter((d) => d.isLongTerm).reduce((sum, d) => sum + (d.amountBTC * s.salePricePerBTC - d.totalCost), 0), 0);
+  // A harvest happens today, so it nets against THIS calendar year's realized gains —
+  // not the Tax Year selected elsewhere (in tax season that's usually last year).
+  // All wallets: gains and losses net on the whole return (Schedule D); the per-wallet
+  // rule (Treas. Reg. §1.1012-1(j)) governs which lots a sale may use, which is why
+  // the lot list and simulation stay wallet-scoped.
+  const harvestYear = harvestTaxYear();
+  const { st: realizedST, lt: realizedLT } = realizedGainLossForYear(result.sales, harvestYear);
+  // The Settings carryforward is the carryforward INTO the selected tax year. Only use it
+  // when that year is the harvest year; otherwise it belongs to a different return.
+  const carryforwardApplies = selectedYear === harvestYear;
   const realizedGains = realizedST + realizedLT;
   const netAfterHarvest = realizedGains + totalHarvestable;
 
@@ -82,14 +83,17 @@ export function TaxLossHarvestingView() {
   const estimate = estimateHarvestSavings({
     realizedST,
     realizedLT,
-    priorCarryforwardST,
-    priorCarryforwardLT,
+    priorCarryforwardST: carryforwardApplies ? priorCarryforwardST : 0,
+    priorCarryforwardLT: carryforwardApplies ? priorCarryforwardLT : 0,
     harvestST: stHarvestable,
     harvestLT: ltHarvestable,
   });
 
+  // One simulated sale must come from one wallet (2025+ per-wallet rules).
+  const selectionSpansWallets = walletsOfLots(selectedLots).length > 1;
+
   const simulateHarvest = () => {
-    if (!currentPrice || totalHarvestBTC <= 0) return;
+    if (!currentPrice || totalHarvestBTC <= 0 || selectionSpansWallets) return;
     // Build lot selections from the identified losing lots so the simulation
     // sells exactly those lots, not FIFO across all lots (which would sell profitable lots first)
     const lotSelections: LotSelection[] = selectedLots.map((l) => ({ lotId: l.id, amountBTC: l.remainingBTC }));
@@ -115,10 +119,9 @@ export function TaxLossHarvestingView() {
       <HelpPanel subtitle="Identify lots trading below cost basis that could be sold to offset realized gains this year." />
 
       <div className="flex items-center gap-3 mb-6">
-        <span className="text-gray-500">Tax Year:</span>
-        <select className="select" value={selectedYear} onChange={(e) => setSelectedYear(Number(e.target.value))}>
-          {availableYears.map((y) => <option key={y} value={y}>{y}</option>)}
-        </select>
+        <span className="text-gray-500" title="A harvest happens when you sell, so it counts toward this calendar year's taxes.">
+          Harvesting in tax year <strong className="text-gray-900 dark:text-white">{harvestYear}</strong>
+        </span>
         {availableWallets.length > 1 && (
           <>
             <span className="text-gray-500 ml-4">Wallet:</span>
@@ -145,7 +148,7 @@ export function TaxLossHarvestingView() {
           <div className="text-xs text-gray-400">{selectedLots.length} of {losingLots.length} lots selected</div>
         </div>
         <div className="card">
-          <div className="text-xs text-gray-500 mb-1">{selectedYear} Realized Gains (all wallets)</div>
+          <div className="text-xs text-gray-500 mb-1">{harvestYear} Realized Gains (all wallets)</div>
           <div className={`text-xl font-semibold tabular-nums ${realizedGains >= 0 ? "text-green-600" : "text-red-500"}`}>{formatUSD(realizedGains)}</div>
         </div>
         <div className="card">
@@ -168,6 +171,9 @@ export function TaxLossHarvestingView() {
         Savings are an estimate using the top federal rates (37% short-term, 23.8% long-term). Your tax rate is likely
         lower, so your actual savings may be lower too. State taxes are not included. Consult a tax professional before
         selling.
+        {!carryforwardApplies && (priorCarryforwardST < 0 || priorCarryforwardLT < 0) && (
+          <> Your prior-year carryforward in Settings is for tax year {selectedYear}, so it isn't included here.</>
+        )}
       </p>
 
       {losingLots.length === 0 ? (
@@ -213,10 +219,16 @@ export function TaxLossHarvestingView() {
           </div>
 
           <div className="flex gap-3 mb-6">
-            <button className="btn-secondary" onClick={simulateHarvest} disabled={selectedLots.length === 0}>
+            <button className="btn-secondary" onClick={simulateHarvest} disabled={selectedLots.length === 0 || selectionSpansWallets}>
               📈 Simulate Harvest ({formatBTC(totalHarvestBTC)} BTC)
             </button>
           </div>
+          {selectionSpansWallets && (
+            <p className="text-xs text-yellow-600 dark:text-yellow-400 -mt-4 mb-6">
+              The selected lots are in more than one wallet. Each sale has to come from a single wallet, so choose a
+              wallet above (or select lots from one wallet) to simulate the harvest.
+            </p>
+          )}
 
           {harvestResult && (
             <div className="card mb-6">

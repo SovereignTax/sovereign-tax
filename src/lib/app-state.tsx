@@ -39,9 +39,55 @@ export function isMaterialChange(
     (updates.pricePerBTC !== undefined && usdDiff(updates.pricePerBTC, original.pricePerBTC)) ||
     (updates.totalUSD !== undefined && usdDiff(updates.totalUSD, original.totalUSD)) ||
     (updates.wallet !== undefined && norm(updates.wallet) !== norm(original.wallet)) ||
+    effectiveWalletChanged(original, updates) ||
     ("sourceWallet" in updates && norm(updates.sourceWallet) !== norm(original.sourceWallet)) ||
     (updates.transactionType !== undefined && updates.transactionType !== original.transactionType)
   );
+}
+
+/**
+ * True when an edit moves the transaction to a different effective wallet. The
+ * engine keys lots and sales by `wallet || exchange`, so an Exchange edit on a
+ * transaction with no Wallet set moves it just as a Wallet edit does.
+ */
+export function effectiveWalletChanged(
+  original: Transaction,
+  updates: Partial<Omit<Transaction, "id">>
+): boolean {
+  if (!("wallet" in updates) && !("exchange" in updates)) return false;
+  const norm = (s: string | undefined) => (s || "").trim().toLowerCase();
+  const merged = { ...original, ...updates };
+  return norm(original.wallet || original.exchange) !== norm(merged.wallet || merged.exchange);
+}
+
+/**
+ * True when a Buy edit makes its lot ineligible for existing Specific ID elections:
+ * amount decreased, effective wallet changed, or type changed away from Buy.
+ * Price/date/notes edits are safe — the engine reads current lot properties at calc time.
+ */
+export function buyEditBreaksLots(
+  original: Transaction,
+  updates: Partial<Omit<Transaction, "id">>
+): boolean {
+  if (original.transactionType !== TransactionType.Buy) return false;
+  const btcDecreased = updates.amountBTC !== undefined && Math.round(updates.amountBTC * 1e8) < Math.round(original.amountBTC * 1e8);
+  const typeChanged = updates.transactionType !== undefined && updates.transactionType !== TransactionType.Buy;
+  return btcDecreased || typeChanged || effectiveWalletChanged(original, updates);
+}
+
+/**
+ * Carryforward to apply after restoring a backup. Carryforward belongs to the dataset:
+ * when the backup has neither the ST/LT fields nor the legacy single field, reset to 0
+ * rather than keeping the pre-restore session's amounts.
+ */
+export function restoredCarryforward(p: Partial<Preferences>): { st: number; lt: number } {
+  if (p.priorCarryforwardST !== undefined || p.priorCarryforwardLT !== undefined) {
+    return { st: p.priorCarryforwardST ?? 0, lt: p.priorCarryforwardLT ?? 0 };
+  }
+  if (p.priorCarryforward !== undefined) {
+    return { st: p.priorCarryforward ?? 0, lt: 0 };
+  }
+  return { st: 0, lt: 0 };
 }
 
 // findStaleDownstreamRecords was removed in v1.4.7.
@@ -681,10 +727,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     // amount decreased, wallet changed, or type changed away from Buy.
     // Price/date/notes edits are safe — the engine reads current lot properties at calc time.
     if (original && original.transactionType === TransactionType.Buy) {
-      const btcDecreased = updates.amountBTC !== undefined && Math.round(updates.amountBTC * 1e8) < Math.round(original.amountBTC * 1e8);
-      const walletChanged = updates.wallet !== undefined && (updates.wallet || "").trim().toLowerCase() !== (original.wallet || "").trim().toLowerCase();
-      const typeChanged = updates.transactionType !== undefined && updates.transactionType !== TransactionType.Buy;
-      if (btcDecreased || walletChanged || typeChanged) {
+      if (buyEditBreaksLots(original, updates)) {
         const staleSaleIds = recordedSalesRef.current
           .filter((s) => s.method === AccountingMethod.SpecificID && s.lotDetails.some((d) => d.lotId && (d.lotId === id || d.lotId.startsWith(id + "-xfer-"))))
           .map((s) => s.id);
@@ -960,13 +1003,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       if (p.selectedWallet !== undefined) setSelectedWallet(p.selectedWallet ?? null);
       if (p.livePriceEnabled !== undefined) setLivePriceEnabled(p.livePriceEnabled ?? true);
       // Restore carryforward: prefer new ST/LT fields, fall back to legacy single field → ST
-      if (p.priorCarryforwardST !== undefined || p.priorCarryforwardLT !== undefined) {
-        setPriorCarryforwardST(p.priorCarryforwardST ?? 0);
-        setPriorCarryforwardLT(p.priorCarryforwardLT ?? 0);
-      } else if (p.priorCarryforward !== undefined) {
-        setPriorCarryforwardST(p.priorCarryforward ?? 0);
-        setPriorCarryforwardLT(0);
-      }
+      // Carryforward is dataset-coupled: reset to 0 when the backup has none.
+      const cf = restoredCarryforward(p);
+      setPriorCarryforwardST(cf.st);
+      setPriorCarryforwardLT(cf.lt);
       if (p.txnSortField !== undefined) setTxnSortField(p.txnSortField);
       if (p.txnSortAsc !== undefined) setTxnSortAsc(p.txnSortAsc);
       // Dataset-coupled fields: when ABSENT from the backup (pre-v1.4.8), reset to
