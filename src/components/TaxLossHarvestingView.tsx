@@ -5,11 +5,15 @@ import { formatUSD, formatBTC, formatDate } from "../lib/utils";
 import { AccountingMethod } from "../lib/types";
 import { SaleRecord } from "../lib/models";
 import { HelpPanel } from "./HelpPanel";
+import { estimateHarvestSavings } from "../lib/harvest";
 
 export function TaxLossHarvestingView() {
-  const { allTransactions, selectedYear, setSelectedYear, availableYears, priceState, fetchPrice, recordedSales, availableWallets } = useAppState();
+  const { allTransactions, selectedYear, setSelectedYear, availableYears, priceState, fetchPrice, recordedSales, availableWallets, priorCarryforwardST, priorCarryforwardLT } = useAppState();
   const [harvestResult, setHarvestResult] = useState<SaleRecord | null>(null);
   const [selectedWallet, setSelectedWallet] = useState("");
+  // Lots the user unticked. Tracking exclusions (not inclusions) keeps newly
+  // losing lots selected by default.
+  const [excludedLotIds, setExcludedLotIds] = useState<Set<string>>(new Set());
 
   const result = useMemo(() => calculate(allTransactions, AccountingMethod.FIFO, recordedSales), [allTransactions, recordedSales]);
   const currentPrice = priceState.currentPrice;
@@ -39,48 +43,56 @@ export function TaxLossHarvestingView() {
   }, [result.lots, currentPrice, selectedWallet]);
 
   const losingLots = lotsWithGL.filter((l) => l.unrealizedGL < 0);
-  const totalHarvestable = losingLots.reduce((a, l) => a + l.unrealizedGL, 0);
-  const totalHarvestBTC = losingLots.reduce((a, l) => a + l.remainingBTC, 0);
-  // Split harvestable losses by term for ST/LT-aware tax-savings estimate.
-  const stHarvestable = losingLots.filter((l) => !l.isLongTerm).reduce((a, l) => a + l.unrealizedGL, 0);
-  const ltHarvestable = losingLots.filter((l) => l.isLongTerm).reduce((a, l) => a + l.unrealizedGL, 0);
-  // Max federal rates: ST = ordinary income max 37%, LT = 20% + 3.8% NIIT = 23.8%.
-  // This is an UPPER BOUND estimate — actual savings depend on user's marginal bracket.
-  const ST_MAX_RATE = 0.37;
-  const LT_MAX_RATE = 0.238;
-  const potentialSavings = Math.abs(stHarvestable) * ST_MAX_RATE + Math.abs(ltHarvestable) * LT_MAX_RATE;
+  const selectedLots = losingLots.filter((l) => !excludedLotIds.has(l.id));
+  const allSelected = losingLots.length > 0 && selectedLots.length === losingLots.length;
+  const totalHarvestable = selectedLots.reduce((a, l) => a + l.unrealizedGL, 0);
+  const totalHarvestBTC = selectedLots.reduce((a, l) => a + l.remainingBTC, 0);
 
-  // Current year realized gains — wallet-filtered to match the losingLots scope.
-  // Without this filter, "Net After Harvesting" mixed per-wallet harvestable losses
-  // with all-wallet realized gains, encouraging exactly the universal-pooling
-  // that Treasury Reg. §1.1012-1(j) (2025+) prohibits. See BUG-FIX-PLAN.md B4.
-  // Exclude donations: gainLoss is already 0 on donation records, but the per-wallet
-  // branch below recomputes per-lot proceeds from salePricePerBTC (0 for donations),
-  // which would count each donation's full cost basis as a phantom realized loss.
+  const toggleLot = (id: string) => {
+    setExcludedLotIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+    setHarvestResult(null);
+  };
+  const toggleAll = () => {
+    setExcludedLotIds(allSelected ? new Set(losingLots.map((l) => l.id)) : new Set());
+    setHarvestResult(null);
+  };
+
+  // Split selected losses by term: they net against gains of each character differently.
+  const stHarvestable = selectedLots.filter((l) => !l.isLongTerm).reduce((a, l) => a + l.unrealizedGL, 0);
+  const ltHarvestable = selectedLots.filter((l) => l.isLongTerm).reduce((a, l) => a + l.unrealizedGL, 0);
+
+  // This year's realized gain/loss across ALL wallets, split ST/LT from lot details
+  // (handles mixed-term sales). Capital gains and losses net on the whole return
+  // (Schedule D), so the savings estimate must use the full-year figure. The
+  // per-wallet rule (Treas. Reg. §1.1012-1(j)) governs which lots a sale may use,
+  // which is why the lot list and simulation stay wallet-scoped.
+  // Donations are excluded: they realize no gain or loss.
   const salesThisYear = result.sales.filter((s) => !s.isDonation && new Date(s.saleDate).getFullYear() === selectedYear);
-  const realizedGains = (() => {
-    if (!selectedWallet) {
-      return salesThisYear.reduce((a, s) => a + s.gainLoss, 0);
-    }
-    const wf = selectedWallet.trim().toLowerCase();
-    return salesThisYear.reduce((total, s) => {
-      // Sum the gain/loss only from lot details whose wallet matches.
-      // Per-lot gain = amountBTC * salePricePerBTC - totalCost (matches engine semantics).
-      return total + s.lotDetails.reduce((sub, d) => {
-        const lotWallet = (d.wallet || d.exchange || "").trim().toLowerCase();
-        if (lotWallet !== wf) return sub;
-        const proceeds = d.amountBTC * s.salePricePerBTC;
-        return sub + (proceeds - d.totalCost);
-      }, 0);
-    }, 0);
-  })();
+  const realizedST = salesThisYear.reduce((a, s) => a + s.lotDetails.filter((d) => !d.isLongTerm).reduce((sum, d) => sum + (d.amountBTC * s.salePricePerBTC - d.totalCost), 0), 0);
+  const realizedLT = salesThisYear.reduce((a, s) => a + s.lotDetails.filter((d) => d.isLongTerm).reduce((sum, d) => sum + (d.amountBTC * s.salePricePerBTC - d.totalCost), 0), 0);
+  const realizedGains = realizedST + realizedLT;
   const netAfterHarvest = realizedGains + totalHarvestable;
+
+  // Upper-bound estimate (federal max rates) that only counts losses the return
+  // can use this year: offsets against gains, then the $3,000 deduction.
+  const estimate = estimateHarvestSavings({
+    realizedST,
+    realizedLT,
+    priorCarryforwardST,
+    priorCarryforwardLT,
+    harvestST: stHarvestable,
+    harvestLT: ltHarvestable,
+  });
 
   const simulateHarvest = () => {
     if (!currentPrice || totalHarvestBTC <= 0) return;
     // Build lot selections from the identified losing lots so the simulation
     // sells exactly those lots, not FIFO across all lots (which would sell profitable lots first)
-    const lotSelections: LotSelection[] = losingLots.map((l) => ({ lotId: l.id, amountBTC: l.remainingBTC }));
+    const lotSelections: LotSelection[] = selectedLots.map((l) => ({ lotId: l.id, amountBTC: l.remainingBTC }));
     const wallet = selectedWallet || undefined;
     const sim = simulateSale(totalHarvestBTC, currentPrice, result.lots, AccountingMethod.SpecificID, lotSelections, wallet);
     if (sim) setHarvestResult(sim);
@@ -110,7 +122,7 @@ export function TaxLossHarvestingView() {
         {availableWallets.length > 1 && (
           <>
             <span className="text-gray-500 ml-4">Wallet:</span>
-            <select className="select" value={selectedWallet} onChange={(e) => { setSelectedWallet(e.target.value); setHarvestResult(null); }}>
+            <select className="select" value={selectedWallet} onChange={(e) => { setSelectedWallet(e.target.value); setExcludedLotIds(new Set()); setHarvestResult(null); }}>
               <option value="">All Wallets</option>
               {availableWallets.map((w) => <option key={w} value={w}>{w}</option>)}
             </select>
@@ -130,26 +142,33 @@ export function TaxLossHarvestingView() {
         <div className="card">
           <div className="text-xs text-gray-500 mb-1">Harvestable Losses</div>
           <div className="text-xl font-semibold tabular-nums text-red-500">{formatUSD(totalHarvestable)}</div>
-          <div className="text-xs text-gray-400">{losingLots.length} lots</div>
+          <div className="text-xs text-gray-400">{selectedLots.length} of {losingLots.length} lots selected</div>
         </div>
         <div className="card">
-          <div className="text-xs text-gray-500 mb-1">{selectedYear} Realized Gains</div>
+          <div className="text-xs text-gray-500 mb-1">{selectedYear} Realized Gains (all wallets)</div>
           <div className={`text-xl font-semibold tabular-nums ${realizedGains >= 0 ? "text-green-600" : "text-red-500"}`}>{formatUSD(realizedGains)}</div>
         </div>
         <div className="card">
           <div className="text-xs text-gray-500 mb-1">Net After Harvesting</div>
           <div className={`text-xl font-semibold tabular-nums ${netAfterHarvest >= 0 ? "text-green-600" : "text-red-500"}`}>{formatUSD(netAfterHarvest)}</div>
         </div>
-        <div className="card" title="Upper-bound estimate using federal maximum rates: 37% short-term (ordinary income) and 23.8% long-term (20% + 3.8% NIIT). Your actual marginal rate may be lower.">
-          <div className="text-xs text-gray-500 mb-1">Potential Tax Savings</div>
+        <div className="card" title="Upper-bound estimate for this tax year using federal maximum rates: 37% for short-term gains and ordinary income, 23.8% for long-term gains (20% + 3.8% NIIT). Harvested losses first offset this year's gains (after any prior-year carryforward); beyond that, at most $3,000 of net loss reduces ordinary income ($1,500 if married filing separately) and the rest carries forward. Your actual rate may be lower.">
+          <div className="text-xs text-gray-500 mb-1">Est. Tax Savings This Year</div>
           <div className="text-xl font-semibold tabular-nums text-green-600">
-            {formatUSD(potentialSavings)}
+            {formatUSD(estimate.currentYearSavings)}
           </div>
           <div className="text-xs text-gray-400">
-            est. up to {Math.abs(stHarvestable) > 0 && Math.abs(ltHarvestable) > 0 ? "ST+LT" : Math.abs(stHarvestable) > 0 ? "37% ST" : "23.8% LT"}
+            {estimate.addedCarryforward < 0
+              ? <>+ {formatUSD(Math.abs(estimate.addedCarryforward))} carried forward</>
+              : "upper bound, federal max rates"}
           </div>
         </div>
       </div>
+      <p className="text-xs text-gray-500 -mt-3 mb-6">
+        Savings are an estimate using the top federal rates (37% short-term, 23.8% long-term). Your tax rate is likely
+        lower, so your actual savings may be lower too. State taxes are not included. Consult a tax professional before
+        selling.
+      </p>
 
       {losingLots.length === 0 ? (
         <div className="card text-center py-8">
@@ -161,7 +180,10 @@ export function TaxLossHarvestingView() {
           {/* Lots Table */}
           <div className="card mb-6">
             <h3 className="font-semibold mb-3">Lots with Unrealized Losses ({losingLots.length})</h3>
-            <div className="grid grid-cols-7 gap-2 text-xs font-semibold text-gray-500 pb-2 border-b border-gray-200 dark:border-gray-700">
+            <div className="grid grid-cols-[2rem_repeat(7,minmax(0,1fr))] gap-2 text-xs font-semibold text-gray-500 pb-2 border-b border-gray-200 dark:border-gray-700">
+              <div>
+                <input type="checkbox" checked={allSelected} onChange={toggleAll} aria-label="Select all lots" />
+              </div>
               <div>Date</div>
               <div>Wallet</div>
               <div className="text-right">BTC</div>
@@ -171,7 +193,10 @@ export function TaxLossHarvestingView() {
               <div>Term</div>
             </div>
             {losingLots.map((lot) => (
-              <div key={lot.id} className="grid grid-cols-7 gap-2 py-2 text-sm border-b border-gray-100 dark:border-gray-800">
+              <div key={lot.id} className={`grid grid-cols-[2rem_repeat(7,minmax(0,1fr))] gap-2 py-2 text-sm border-b border-gray-100 dark:border-gray-800 ${excludedLotIds.has(lot.id) ? "opacity-50" : ""}`}>
+                <div>
+                  <input type="checkbox" checked={!excludedLotIds.has(lot.id)} onChange={() => toggleLot(lot.id)} aria-label={`Include lot from ${formatDate(lot.purchaseDate)}`} />
+                </div>
                 <div>{formatDate(lot.purchaseDate)}</div>
                 <div className="text-xs text-gray-500 truncate" title={lot.wallet || lot.exchange}>{lot.wallet || lot.exchange}</div>
                 <div className="text-right tabular-nums">{formatBTC(lot.remainingBTC)}</div>
@@ -188,7 +213,7 @@ export function TaxLossHarvestingView() {
           </div>
 
           <div className="flex gap-3 mb-6">
-            <button className="btn-secondary" onClick={simulateHarvest}>
+            <button className="btn-secondary" onClick={simulateHarvest} disabled={selectedLots.length === 0}>
               📈 Simulate Harvest ({formatBTC(totalHarvestBTC)} BTC)
             </button>
           </div>
