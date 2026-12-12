@@ -183,8 +183,31 @@ export function requiredFieldsMissing(mapping: ColumnMapping): string[] {
   return missing;
 }
 
+/**
+ * Columns selected for more than one field that each need a column of their own —
+ * one column can't hold both the date and the amount. Labels match the mapping editor.
+ * A customer's PDF statement offered a single "column" ("%PDF-1.7"); picking it for
+ * every field passed the required-fields check, and all 613 rows then failed.
+ * Notes, wallet, exchange and currency columns may repeat another column, so they
+ * aren't checked.
+ */
+export function sharedColumnConflicts(mapping: ColumnMapping): { column: string; fields: string[] }[] {
+  const fields: [keyof ColumnMapping, string][] = isDualColumn(mapping)
+    ? [["date", "Date"], ["type", "Type"], ["receivedQuantity", "Recv Qty"], ["sentQuantity", "Sent Qty"], ["fee", "Fee"]]
+    : [["date", "Date"], ["type", "Type"], ["amount", "Amount"], ["price", "Price"], ["total", "Total"], ["fee", "Fee"]];
+  const byColumn = new Map<string, string[]>();
+  for (const [key, label] of fields) {
+    const column = mapping[key];
+    if (typeof column !== "string" || !column) continue;
+    byColumn.set(column, [...(byColumn.get(column) ?? []), label]);
+  }
+  return [...byColumn]
+    .filter(([, labels]) => labels.length > 1)
+    .map(([column, labels]) => ({ column, fields: labels }));
+}
+
 export function isMappingValid(mapping: ColumnMapping): boolean {
-  return requiredFieldsMissing(mapping).length === 0;
+  return requiredFieldsMissing(mapping).length === 0 && sharedColumnConflicts(mapping).length === 0;
 }
 
 export function warningFieldsMissing(mapping: ColumnMapping): string[] {

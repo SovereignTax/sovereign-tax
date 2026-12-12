@@ -81,6 +81,76 @@ export function decodeCSVBuffer(buffer: ArrayBuffer): { text: string; encoding: 
   return { text: new TextDecoder("utf-8").decode(buffer), encoding: "utf-8" };
 }
 
+/** A file that isn't CSV text, such as a PDF statement. Its message is written for the user. */
+export class UnsupportedFileError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UnsupportedFileError";
+  }
+}
+
+const EXPORT_CSV_HINT =
+  'Sovereign Tax imports CSV files. On your exchange\'s website, look under Transactions, History or Tax Documents for "Export CSV" or "Download transaction history", then import that file.';
+
+/**
+ * Recognize files that aren't CSV text from their first bytes and say what they are.
+ * Returns null for anything that could be text.
+ *
+ * A customer dropped a monthly PDF statement on Import: its first line "%PDF-1.7" became
+ * the only column and lines like "1 0 obj" became rows. Drag-and-drop accepts any file
+ * (only Browse filters to .csv/.txt), so the content is checked, not just the name.
+ * NUL bytes alone prove nothing — UTF-16 CSVs from Excel are full of them — hence
+ * signatures here and looksLikeBinary() on the decoded text.
+ */
+export function describeUnsupportedFile(fileName: string, buffer: ArrayBuffer): string | null {
+  const bytes = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, 8));
+  const startsWith = (...signature: number[]) => signature.every((b, i) => bytes[i] === b);
+  const name = fileName ? `"${fileName}"` : "This file";
+  const extension = fileName.includes(".") ? fileName.slice(fileName.lastIndexOf(".") + 1).toLowerCase() : "";
+  const isZip = startsWith(0x50, 0x4b, 0x03, 0x04); // "PK": .xlsx, .numbers, .ods and .zip are all zip archives
+
+  if (startsWith(0x25, 0x50, 0x44, 0x46, 0x2d)) {
+    // "%PDF-"
+    return `${name} is a PDF (such as a monthly account statement), not a CSV. ${EXPORT_CSV_HINT}`;
+  }
+  if (startsWith(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1) || (isZip && ["xlsx", "xlsm", "xls", "ods", "numbers"].includes(extension))) {
+    // Legacy Excel (.xls) is an OLE2 compound file; the newer formats are zip archives
+    return `${name} is a spreadsheet file, not a CSV. Open it in Excel, Numbers or Google Sheets and save or export it as CSV (File → Save As or Export → CSV), then import the CSV.`;
+  }
+  if (isZip) {
+    return `${name} is a compressed file (such as a .zip), not a CSV. If it contains your transaction history, extract the CSV from it and import that.`;
+  }
+  if (startsWith(0x89, 0x50, 0x4e, 0x47) || startsWith(0xff, 0xd8, 0xff) || startsWith(0x47, 0x49, 0x46, 0x38)) {
+    // PNG, JPEG, GIF — e.g. a screenshot of the transaction list
+    return `${name} is an image, not a CSV. ${EXPORT_CSV_HINT}`;
+  }
+  return null;
+}
+
+/** True when decoded "text" is really binary: replacement or control characters, which
+ *  CSV text doesn't contain, make up more than a tenth of its start. */
+export function looksLikeBinary(text: string): boolean {
+  const sample = text.slice(0, 4096);
+  if (sample.length === 0) return false;
+  let unreadable = 0;
+  for (let i = 0; i < sample.length; i++) {
+    const c = sample.charCodeAt(i);
+    if (c === 0xfffd || c === 0x7f || (c < 0x20 && c !== 0x09 && c !== 0x0a && c !== 0x0d)) unreadable++;
+  }
+  return unreadable / sample.length > 0.1;
+}
+
+/** Decode a file chosen for import, or throw UnsupportedFileError when it isn't CSV text. */
+export function decodeImportFile(fileName: string, buffer: ArrayBuffer): string {
+  const problem = describeUnsupportedFile(fileName, buffer);
+  if (problem) throw new UnsupportedFileError(problem);
+  const { text } = decodeCSVBuffer(buffer);
+  if (looksLikeBinary(text)) {
+    throw new UnsupportedFileError(`${fileName ? `"${fileName}"` : "This file"} doesn't contain readable text, so it isn't a CSV. ${EXPORT_CSV_HINT}`);
+  }
+  return text;
+}
+
 // Column name variations for auto-detection
 const columnVariations: Record<string, string[]> = {
   date: [

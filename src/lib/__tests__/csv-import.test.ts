@@ -8,6 +8,10 @@ import {
   parseCSVContent,
   excelSerialToDate,
   decodeCSVBuffer,
+  describeUnsupportedFile,
+  looksLikeBinary,
+  decodeImportFile,
+  UnsupportedFileError,
   headerIncludesFee,
   resolveTotalIncludesFee,
 } from "../csv-import";
@@ -1218,5 +1222,86 @@ describe("fee application on import", () => {
     const r = parseCSVContent(csv, "Coinbase", detectColumns(["Date", "Type", "Amount", "Total"]));
     expect(r.transactions[0].totalUSD).toBeCloseTo(30000, 2);
     expect(r.transactions[0].pricePerBTC).toBeCloseTo(60000, 2);
+  });
+});
+
+// ═══════════════════════════════════════════════════════
+// decodeImportFile — non-CSV files are named, not parsed (customer report: a PDF
+// statement dropped on Import showed "%PDF-1.7" as its only column and skipped 613 rows)
+// ═══════════════════════════════════════════════════════
+
+describe("decodeImportFile: files that aren't CSV", () => {
+  const bytes = (...b: number[]) => new Uint8Array(b).buffer;
+  const withPrefix = (prefix: number[], rest = "Date,Amount,Price\n") =>
+    new Uint8Array([...prefix, ...new TextEncoder().encode(rest)]).buffer;
+  const rejection = (name: string, buffer: ArrayBuffer): string => {
+    try {
+      decodeImportFile(name, buffer);
+    } catch (err) {
+      expect(err).toBeInstanceOf(UnsupportedFileError);
+      return (err as Error).message;
+    }
+    throw new Error(`${name} was accepted`);
+  };
+
+  it("names a PDF statement and says how to get a CSV — the customer's file", () => {
+    const pdf = new TextEncoder().encode(
+      "%PDF-1.7\n%âãÏÓ\n1 0 obj\n<</Metadata 13 0 R/Pages 2 0 R/Type /Catalog>>\nendobj\n"
+    ).buffer;
+    const message = rejection("Account statement Sep 1 - Sep 30.pdf", pdf);
+    expect(message).toContain('"Account statement Sep 1 - Sep 30.pdf" is a PDF');
+    expect(message).toContain("Export CSV");
+  });
+
+  it("recognizes a PDF by its content even without a .pdf name", () => {
+    expect(rejection("statement", withPrefix([0x25, 0x50, 0x44, 0x46, 0x2d], "1.4\n"))).toContain("is a PDF");
+  });
+
+  it("recognizes Excel and Numbers spreadsheets", () => {
+    expect(rejection("history.xlsx", withPrefix([0x50, 0x4b, 0x03, 0x04]))).toContain("spreadsheet file");
+    expect(rejection("history.numbers", withPrefix([0x50, 0x4b, 0x03, 0x04]))).toContain("spreadsheet file");
+    expect(rejection("old.xls", withPrefix([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]))).toContain("spreadsheet file");
+  });
+
+  it("recognizes a zip archive and images", () => {
+    expect(rejection("export.zip", withPrefix([0x50, 0x4b, 0x03, 0x04]))).toContain("compressed file");
+    expect(rejection("screenshot.png", bytes(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a))).toContain("is an image");
+    expect(rejection("photo.jpg", bytes(0xff, 0xd8, 0xff, 0xe0, 0, 0x10))).toContain("is an image");
+  });
+
+  it("rejects other binary data as unreadable", () => {
+    const noise = new Uint8Array(512);
+    for (let i = 0; i < noise.length; i++) noise[i] = (i * 37 + 11) % 256;
+    expect(rejection("data.bin", noise.buffer)).toContain("doesn't contain readable text");
+  });
+
+  it("still accepts real CSVs in every encoding the decoder supports", () => {
+    const csv = "Date,Amount,Price\n2024-01-01,1.0,40000\n2024-02-01,0.5,45000";
+    const utf16 = (text: string, bom: number[], littleEndian: boolean) => {
+      const out = [...bom];
+      for (const ch of text) {
+        const c = ch.charCodeAt(0);
+        out.push(...(littleEndian ? [c & 0xff, c >> 8] : [c >> 8, c & 0xff]));
+      }
+      return new Uint8Array(out).buffer;
+    };
+    expect(decodeImportFile("a.csv", new TextEncoder().encode(csv).buffer)).toBe(csv);
+    expect(decodeImportFile("a.csv", withPrefix([0xef, 0xbb, 0xbf], csv))).toBe(csv);
+    // UTF-16 files are full of NUL bytes and must not be mistaken for binary
+    expect(decodeImportFile("a.csv", utf16(csv, [0xff, 0xfe], true))).toBe(csv);
+    expect(decodeImportFile("a.csv", utf16(csv, [], true))).toBe(csv);
+    expect(decodeImportFile("a.csv", utf16(csv, [0xfe, 0xff], false))).toBe(csv);
+  });
+
+  it("accepts a Windows-1252 CSV with a few accented characters", () => {
+    const latin1 = new Uint8Array([...new TextEncoder().encode("Date,Amount,Price,Notes\n2024-01-01,1.0,40000,Caf"), 0xe9, 0x0a]);
+    expect(() => decodeImportFile("a.csv", latin1.buffer)).not.toThrow();
+  });
+
+  it("judges by content, not file name, and leaves empty files to the header check", () => {
+    expect(decodeImportFile("misnamed.pdf", new TextEncoder().encode("Date,Amount\n").buffer)).toBe("Date,Amount\n");
+    expect(decodeImportFile("empty.csv", new ArrayBuffer(0))).toBe("");
+    expect(describeUnsupportedFile("a.csv", new TextEncoder().encode("Date,Amount").buffer)).toBeNull();
+    expect(looksLikeBinary("Date,Amount\r\n2024-01-01\t1.0\n")).toBe(false);
   });
 });

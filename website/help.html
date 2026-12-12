@@ -932,6 +932,11 @@ code {
     <h2>Importing CSV files</h2>
     <p>Export a CSV from your exchange or wallet software, then open <span class="ui">Import</span>. Supported out of the box: Coinbase, Kraken, Gemini, Strike, Cash App, River, Swan, Bisq, and any CSV with date, amount and price (or total) columns.</p>
 
+    <div class="info-box red">
+      <h4>Use a CSV export, not a PDF statement</h4>
+      <p>Monthly account statements (PDFs), Excel or Numbers spreadsheets and screenshots can't be imported, and the app tells you so if you drop one in. On your exchange's website, look under Transactions, History or Tax Documents for <strong>Export CSV</strong> or <strong>Download transaction history</strong>. If you only have a spreadsheet, open it in Excel, Numbers or Google Sheets and save or export it as CSV.</p>
+    </div>
+
     <div class="step-card">
       <div class="step-header"><div class="step-num">1</div><h4>Enter the Wallet / Exchange Name</h4></div>
       <p>This field is required, and <strong>every row in the file is tagged with this name as its wallet</strong>. Wallet or account columns inside the CSV are not used. So import each account's CSV separately, under that account's own name, and reuse exactly the same name for later imports. The name also remembers your column mapping for next time.</p>
@@ -943,6 +948,7 @@ code {
         <li><strong>No Type column?</strong> Pick a default type (Buy, Sell, Transfer In, Transfer Out, Donation) for every row.</li>
         <li><strong>Total already includes fees?</strong> Tick <span class="ui">The Total column already includes fees</span> so the fee isn't counted twice. It's detected automatically for headers like Coinbase's "Total (inclusive of fees and/or spread)".</li>
         <li>Files with separate Sent and Received columns are handled automatically.</li>
+        <li><strong>Each field needs its own column.</strong> If the same column is picked for two fields, such as Date and Amount, the app says so and Import stays unavailable until you fix it.</li>
       </ul>
     </div>
     <div class="screenshot-wrap">

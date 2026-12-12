@@ -1,7 +1,7 @@
 import { useState, useCallback, DragEvent } from "react";
 import { useAppState } from "../lib/app-state";
-import { readHeaders, detectColumns, parseCSVContent, parseCSVLine, computeHash, decodeCSVBuffer } from "../lib/csv-import";
-import { ColumnMapping, isMappingValid, requiredFieldsMissing, isDualColumn } from "../lib/models";
+import { readHeaders, detectColumns, parseCSVContent, parseCSVLine, computeHash, decodeImportFile, UnsupportedFileError } from "../lib/csv-import";
+import { ColumnMapping, isMappingValid, requiredFieldsMissing, sharedColumnConflicts, isDualColumn } from "../lib/models";
 import { TransactionType, TransactionTypeDisplayNames } from "../lib/types";
 import { saveTextFile } from "../lib/file-save";
 import { confirmDialog } from "../lib/dialog";
@@ -72,7 +72,8 @@ export function ImportView() {
   /** Read a file as ArrayBuffer and decode with BOM-aware encoding detection.
    *  Replaces reader.readAsText() which defaulted to UTF-8 and mangled
    *  UTF-16 files (common from Excel on Windows "Save As → CSV").
-   *  See BUG-FIX-PLAN.md B10. */
+   *  See BUG-FIX-PLAN.md B10. Rejects with UnsupportedFileError when the file
+   *  isn't CSV text (a PDF statement, a spreadsheet, an image). */
   const readFileAsDecodedText = (file: File): Promise<string> =>
     new Promise((resolve, reject) => {
       const reader = new FileReader();
@@ -83,8 +84,7 @@ export function ImportView() {
           return;
         }
         try {
-          const { text } = decodeCSVBuffer(buf);
-          resolve(text);
+          resolve(decodeImportFile(file.name, buf));
         } catch (err) {
           reject(err instanceof Error ? err : new Error("Failed to decode CSV"));
         }
@@ -93,6 +93,21 @@ export function ImportView() {
       reader.readAsArrayBuffer(file);
     });
 
+  /** A file that couldn't be read replaces whatever was loaded before, so the previous
+   *  file's mapping and preview aren't mistaken for this one's. */
+  const showReadError = useCallback((fileName: string, err: unknown) => {
+    setPendingContent(null);
+    setPendingFileName(null);
+    setShowMapping(false);
+    setDupeWarning(null);
+    if (err instanceof UnsupportedFileError) {
+      setImportStatus({ type: "error", message: err.message });
+      return;
+    }
+    console.error("CSV decode failed:", err);
+    setImportStatus({ type: "error", message: `Could not read "${fileName}": ${err instanceof Error ? err.message : "file could not be decoded"}` });
+  }, []);
+
   const handleDrop = useCallback((e: DragEvent) => {
     e.preventDefault();
     setIsDragOver(false);
@@ -100,12 +115,9 @@ export function ImportView() {
     if (file) {
       readFileAsDecodedText(file)
         .then((content) => processFile(content, file.name))
-        .catch((err) => {
-          console.error("CSV decode failed:", err);
-          setImportStatus({ type: "error", message: `Could not read "${file.name}": ${err instanceof Error ? err.message : "file could not be decoded"}` });
-        });
+        .catch((err) => showReadError(file.name, err));
     }
-  }, [processFile]);
+  }, [processFile, showReadError]);
 
   const handleFileSelect = useCallback(() => {
     const input = document.createElement("input");
@@ -116,14 +128,11 @@ export function ImportView() {
       if (file) {
         readFileAsDecodedText(file)
           .then((content) => processFile(content, file.name))
-          .catch((err) => {
-            console.error("CSV decode failed:", err);
-            setImportStatus({ type: "error", message: `Could not read "${file.name}": ${err instanceof Error ? err.message : "file could not be decoded"}` });
-          });
+          .catch((err) => showReadError(file.name, err));
       }
     };
     input.click();
-  }, [processFile]);
+  }, [processFile, showReadError]);
 
   const handleImport = useCallback(async () => {
     if (!pendingContent) return;
@@ -430,6 +439,17 @@ export function ImportView() {
             <div className="flex items-center gap-2 mt-4 text-red-500 text-sm">
               <span>⚠️</span>
               <span>Missing required fields: {requiredFieldsMissing(mapping).join(", ")}</span>
+            </div>
+          ) : sharedColumnConflicts(mapping).length > 0 ? (
+            <div className="flex items-start gap-2 mt-4 text-red-500 text-sm">
+              <span>⚠️</span>
+              <div>
+                {sharedColumnConflicts(mapping).map(({ column, fields }) => (
+                  <p key={column}>
+                    "{column}" is selected for {fields.slice(0, -1).join(", ")} and {fields[fields.length - 1]}. Each of these needs its own column.
+                  </p>
+                ))}
+              </div>
             </div>
           ) : (
             <div className="flex items-center gap-2 mt-4 text-green-500 text-sm">

@@ -5,6 +5,7 @@ import {
   isDualColumn,
   requiredFieldsMissing,
   isMappingValid,
+  sharedColumnConflicts,
   warningFieldsMissing,
   ColumnMapping,
 } from "../models";
@@ -279,5 +280,46 @@ describe("warningFieldsMissing", () => {
       sentCurrency: "SC",
     };
     expect(warningFieldsMissing(mapping)).toEqual([]);
+  });
+});
+
+// ═══════════════════════════════════════════════════════
+// sharedColumnConflicts — one column can't fill several fields (customer report: every
+// field set to a PDF's only "column" passed validation, then all 613 rows failed)
+// ═══════════════════════════════════════════════════════
+
+describe("sharedColumnConflicts", () => {
+  it("flags one column selected for every field and blocks the import — the customer's mapping", () => {
+    const col = "%PDF-1.7";
+    const mapping: ColumnMapping = { date: col, type: col, amount: col, price: col, total: col, fee: col, notes: col };
+    expect(sharedColumnConflicts(mapping)).toEqual([
+      { column: col, fields: ["Date", "Type", "Amount", "Price", "Total", "Fee"] },
+    ]);
+    expect(requiredFieldsMissing(mapping)).toEqual([]); // why it used to say "Ready to import"
+    expect(isMappingValid(mapping)).toBe(false);
+  });
+
+  it("flags price and total sharing a column", () => {
+    const mapping: ColumnMapping = { date: "Date", amount: "Amount", price: "USD", total: "USD" };
+    expect(sharedColumnConflicts(mapping)).toEqual([{ column: "USD", fields: ["Price", "Total"] }]);
+    expect(isMappingValid(mapping)).toBe(false);
+  });
+
+  it("allows distinct columns, and notes/wallet/exchange repeating another column", () => {
+    const mapping: ColumnMapping = {
+      date: "Date", type: "Kind", amount: "Amount", price: "Price", fee: "Fee",
+      notes: "Kind", wallet: "Account", exchange: "Account",
+    };
+    expect(sharedColumnConflicts(mapping)).toEqual([]);
+    expect(isMappingValid(mapping)).toBe(true);
+  });
+
+  it("dual-column files: quantities need their own columns, currencies may share one", () => {
+    const dual: ColumnMapping = {
+      date: "Date", receivedQuantity: "Qty", receivedCurrency: "Currency",
+      sentQuantity: "Qty", sentCurrency: "Currency",
+    };
+    expect(sharedColumnConflicts(dual)).toEqual([{ column: "Qty", fields: ["Recv Qty", "Sent Qty"] }]);
+    expect(isMappingValid({ ...dual, sentQuantity: "Sent" })).toBe(true);
   });
 });
